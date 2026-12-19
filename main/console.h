@@ -5,6 +5,7 @@
  */
 #ifndef CONSOLE_H_
 #define CONSOLE_H_
+#pragma once
 
 #include <stdint.h>
 
@@ -26,9 +27,7 @@ typedef struct {
 /** @brief The AO's latest snapshot (console.c reads it). */
 extern volatile kk_snapshot_t g_kk_snapshot;
 
-/**
- * @brief Register the variables and functions. After kode_init().
- */
+/** @brief Register the variables and functions. After kode_init(). */
 void console_start(void);
 
 #ifdef __cplusplus

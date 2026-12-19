@@ -13,41 +13,84 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include "palette.h"
 #include "sprites_gen.h"
 
 #define RD_FOG 4
-#define PANO   720     /* the sky's panorama, pixels round: about 2 pi x the focal */
+#define PANO   RD_PANO_PX   /* the sky's panorama, pixels round: about 2 pi x the focal */
 
 static uint16_t s_ground[RD_FOG][TK_C_COUNT];
 static const uint32_t HAZE = 0xBFE4F8;
 static const uint32_t SKY_TOP = 0x3C8CE8;
+static uint32_t s_haze = HAZE;   /* the theme's: what far ground fades toward */
 
 static uint16_t s_sky[RD_HORIZON];
 static uint8_t  s_far[PANO], s_near[PANO];
 static uint16_t s_far_c, s_near_c, s_tree_c, s_cloud_c, s_cloud_shade;
 static uint8_t  s_cloud_bot[PANO], s_cloud_h[PANO];   /* clouds_build() */
 static void     clouds_build(void);
-static bool     s_sun;   /* the beach's sun, at a fixed place on the panorama */
+static void     pano_build(void);
+static bool     s_sun;     /* a sun at a fixed place on the panorama */
+static bool     s_clouds;  /* no clouds at night */
+static bool     s_stars;   /* the night's: stars and the comet */
+static int      s_sun_row, s_sun_r;
+static uint16_t s_sun_rim, s_sun_core;
 
 #define SUN_P   300      /* where on the panorama */
-#define SUN_ROW 16
-#define SUN_R   7
+#define COMET_P 520
+#define WEATHER_FLAKES 70   /**< Snowflakes on the glass at once. */
+#define WEATHER_LEAVES 26   /**< Falling leaves in the woods at once. */
+
+/**
+ * @brief @p v, or 0 when it is below 0: where a clipped loop starts.
+ * @param v The first row or column wanted.
+ * @return The first one on the glass.
+ */
+static int at_least_0(int v)
+{
+    if ( 0 > v )
+    {
+        return 0;
+    }
+    return v;
+}
 
 /** @brief Clouds on the panorama: where, how high their flat bottom is, how wide. */
 static const struct { int16_t x; int8_t y; uint8_t w; } CLOUDS[] = {
-    { 40, 12, 22 }, { 190, 7, 30 }, { 330, 15, 18 }, { 470, 9, 26 }, { 610, 13, 20 },
+    {
+        40, 12, 22
+    }
+    , { 190, 7, 30 }, { 330, 15, 18 }, { 470, 9, 26 }, { 610, 13, 20 },
 };
 
 /* Kody and his cousins: a kart colour and a fur colour each. */
 const rd_character_t RD_CAST[RD_CHARACTERS] = {
-    { "KODY",  { 0xFFD060, 0xFFAC00, 0xC07A00 }, { 0x3DB0E0, 0x028AC2, 0x01628A } },
-    { "ROSA",  { 0xF4F4F4, 0xD8D8E0, 0xA0A0B0 }, { 0xF59AC4, 0xE0609C, 0xA83C70 } },
-    { "LIMA",  { 0xF06A6A, 0xC9303D, 0x8A1E28 }, { 0x9CE07A, 0x62B843, 0x3E8228 } },
-    { "CHOCO", { 0x7AB8F0, 0x3C7FD0, 0x24548E }, { 0xB8865E, 0x8A5A3C, 0x5E3A24 } },
-    { "NUBE",  { 0xC8A0F0, 0x9058D0, 0x5E3494 }, { 0xFFFFFF, 0xDCDCE6, 0xA8A8B8 } },
-    { "TANGO", { 0x7AE0A8, 0x2EB872, 0x1C7A4A }, { 0xFFC070, 0xF08A24, 0xB05E10 } },
+    {
+        "KODY",  { 0xFFD060, 0xFFAC00, 0xC07A00 }, { 0x3DB0E0, 0x028AC2, 0x01628A }
+    }
+    ,
+    {
+        "ROSA",  { 0xF4F4F4, 0xD8D8E0, 0xA0A0B0 }, { 0xF59AC4, 0xE0609C, 0xA83C70 }
+    }
+    ,
+    {
+        "LIMA",  { 0xF06A6A, 0xC9303D, 0x8A1E28 }, { 0x9CE07A, 0x62B843, 0x3E8228 }
+    }
+    ,
+    {
+        "CHOCO", { 0x7AB8F0, 0x3C7FD0, 0x24548E }, { 0xB8865E, 0x8A5A3C, 0x5E3A24 }
+    }
+    ,
+    {
+        "NUBE",  { 0xC8A0F0, 0x9058D0, 0x5E3494 }, { 0xFFFFFF, 0xDCDCE6, 0xA8A8B8 }
+    }
+    ,
+    {
+        "TANGO", { 0x7AE0A8, 0x2EB872, 0x1C7A4A }, { 0xFFC070, 0xF08A24, 0xB05E10 }
+    }
+    ,
 };
 
 /* Each character's sprite palette, RGB565, built once; the items' one. */
@@ -59,6 +102,9 @@ static const item_sprite_t *const ITEM_SPRITES[RD_ITEM_SPRITES] = {
     [RD_PEEL] = &SPR_PEEL, [RD_ACORN] = &SPR_ACORN, [RD_TURBO] = &SPR_TURBO,
     [RD_TREE] = &SPR_TREE, [RD_BUSH] = &SPR_BUSH, [RD_SIGN] = &SPR_SIGN, [RD_TYRES] = &SPR_TYRES,
     [RD_PALM] = &SPR_PALM, [RD_UMBRELLA] = &SPR_UMBRELLA, [RD_PINE] = &SPR_PINE, [RD_SNOWMAN] = &SPR_SNOWMAN,
+    [RD_CACTUS] = &SPR_CACTUS, [RD_ROCK] = &SPR_ROCK, [RD_LAMP] = &SPR_LAMP, [RD_SUNFLOWER] = &SPR_SUNFLOWER,
+    [RD_CUP_ACORN] = &SPR_CUP_ACORN, [RD_CUP_SUNFLOWER] = &SPR_CUP_SUNFLOWER, [RD_CUP_COMET] = &SPR_CUP_COMET,
+    [RD_CUP_KODE] = &SPR_CUP_KODE,
 };
 
 static uint32_t mix(uint32_t a, uint32_t b, int num, int den)
@@ -78,83 +124,145 @@ static void ridge(uint8_t *h, int base, const int *freq, const float *amp, const
     for ( int i = 0; PANO > i; i++ )
     {
         float v = (float)base;
-        for ( int k = 0; n > k; k++ )
+        for ( int k = 0; k < n; k++ )
         {
             v += amp[k] * sinf(2.0f * (float)M_PI * freq[k] * i / PANO + phase[k]);
         }
         if ( 0 > v )
         {
-            v = 0;
+            h[i] = (uint8_t)(0);
         }
-        h[i] = (uint8_t)v;
+        else
+        {
+            h[i] = (uint8_t)(v);
+        }
     }
 }
 
-/** @brief The sky for a theme: the park's mountains and wooded hills, or the beach's islands under a sun. */
+/** @brief A sky: two ridge lines, colours, what is in it. */
+typedef struct {
+    int16_t base_far, base_near;
+    int8_t  ff[4], nf[4];             /* whole sine periods round the panorama */
+    float   fa[4], fp[4], na[4], np[4];
+    uint32_t top, haze, far, near, tree;
+    uint8_t mesa;                     /* far ridge: flat tops above this many rows (0: none) */
+    uint8_t sun, sun_row, sun_r;
+    uint32_t sun_rim, sun_core;
+    uint8_t clouds, stars;
+    uint32_t cloud, cloud_shade;
+} sky_t;
+
+static const sky_t SKIES[TK_THEMES] = {
+    /* The park: blue mountains and wooded hills. */
+    [TK_THEME_PARK] = { 13, 5, { 2, 5, 11, 23 }, { 3, 7, 17, 41 }, { 6, 4, 2, 1 }, { 0.3f, 1.7f, 4.1f, 2.2f },
+                        {
+                            2.5f, 1.5f, 1, 1.5f
+                        }
+                        , { 2.9f, 0.4f, 5.3f, 1.1f }, SKY_TOP, HAZE, 0x7FA6C8, 0x3E8A3A, 0x2C6E2E,
+                        0, 0, 0, 0, 0, 0, 1, 0, 0xFFFFFF, 0xDCEAF6 },
+    /* The beach: low islands far off, the sea is the horizon, a sun. */
+    [TK_THEME_BEACH] = { 1, 0, { 3, 7, 13, 29 }, { 5, 11, 23, 47 }, { 5, 3, 1.5f, 0.6f }, { 1.1f, 0.2f, 3.3f, 4.4f },
+                         {
+                             1.2f, 0.8f, 0.6f, 0.5f
+                         }
+                         , { 0.7f, 2.1f, 1.4f, 3.9f }, 0x1FA0E8, 0xD8F2FA, 0x5FA8A0, 0x3E9A5A,
+                         0x2C7A40, 0, 1, 16, 7, 0xFFD84A, 0xFFF4B0, 1, 0, 0xFFFFFF, 0xDCEAF6 },
+    /* The snow: tall white peaks far off, dark pines near. */
+    [TK_THEME_SNOW] = { 20, 6, { 2, 4, 9, 19 }, { 3, 9, 19, 53 }, { 9, 6, 3, 1.5f }, { 2.3f, 0.9f, 4.7f, 1.6f },
+                        {
+                            2, 1.5f, 1, 2.5f
+                        }
+                        , { 1.9f, 3.4f, 0.8f, 2.6f }, 0x7C9CC8, 0xE8EEF6, 0xF4F8FC, 0x2E5A44, 0xE8F0F6,
+                        0, 0, 0, 0, 0, 0, 1, 0, 0xFFFFFF, 0xDCEAF6 },
+    /* The woods: violet hills far off, an orange wood near, a warm haze. */
+    [TK_THEME_WOODS] = { 11, 7, { 2, 5, 9, 21 }, { 4, 9, 23, 57 }, { 5, 3, 2, 1 }, { 1.4f, 2.6f, 0.5f, 3.1f },
+                         {
+                             2.5f, 1.5f, 1.5f, 2
+                         }
+                         , { 0.6f, 2.2f, 4.4f, 1.3f }, 0x5E9BD8, 0xF4DEB8, 0x9C84A8, 0xB4602A,
+                         0xE0952E, 0, 0, 0, 0, 0, 0, 1, 0, 0xFFF8EC, 0xEAD8C4 },
+    /* The canyon: flat-topped mesas against a sunset, a big low sun. */
+    [TK_THEME_CANYON] = { 12, 2, { 2, 3, 7, 13 }, { 5, 11, 29, 61 }, { 9, 6, 3, 2 }, { 0.8f, 2.9f, 1.2f, 4.0f },
+                          {
+                              1.5f, 1, 0.8f, 0.6f
+                          }
+                          , { 1.7f, 0.3f, 2.8f, 5.1f }, 0x4A2E78, 0xFFB46A, 0x8A3E4C, 0x9E4A2C,
+                          0x7A3A22, 16, 1, 50, 11, 0xFF8A2A, 0xFFE08A, 1, 0, 0xFFD6C0, 0xF0A890 },
+    /* The night: dark hills, stars, the comet; no clouds. */
+    [TK_THEME_NIGHT] = { 9, 4, { 2, 5, 11, 23 }, { 3, 8, 19, 43 }, { 5, 3, 2, 1 }, { 2.0f, 0.7f, 3.6f, 1.2f },
+                         {
+                             2, 1.5f, 1, 1.5f
+                         }
+                         , { 1.1f, 2.7f, 0.2f, 4.3f }, 0x050A22, 0x2C3264, 0x1C2248, 0x0E1C22, 0x16301F,
+                         0, 0, 0, 0, 0, 0, 0, 1, 0, 0 },
+    /* The fields: soft blue hills, green rolling ones, a high sun. */
+    [TK_THEME_FIELDS] = { 7, 4, { 2, 4, 9, 17 }, { 3, 7, 13, 31 }, { 4, 2.5f, 1.5f, 0.8f }, { 0.9f, 3.3f, 1.8f, 0.4f },
+                          {
+                              1.8f, 1.2f, 0.8f, 0.6f
+                          }
+                          , { 2.4f, 1.0f, 3.7f, 0.2f }, 0x2E8CF0, 0xD4F0FF, 0x90B8DA, 0x6AB04A,
+                          0xF2C11C, 0, 1, 12, 6, 0xFFD84A, 0xFFF4B0, 1, 0, 0xFFFFFF, 0xDCEAF6 },
+};
+
 static void sky_theme(int theme)
 {
-    const bool beach = TK_THEME_BEACH == theme, snow = TK_THEME_SNOW == theme;
-    /* The park's colours unless the theme says otherwise. */
-    uint32_t top = SKY_TOP, haze = HAZE, far_c = 0x7FA6C8, near_c = 0x3E8A3A, tree_c = 0x2C6E2E;
-    if ( snow )
+    const sky_t *k;
+    if ( (unsigned)theme < TK_THEMES )
     {
-        /* Tall white peaks far off, dark pines near. */
-        static const int ff[] = { 2, 4, 9, 19 };
-        static const float fa[] = { 9.0f, 6.0f, 3.0f, 1.5f }, fp[] = { 2.3f, 0.9f, 4.7f, 1.6f };
-        ridge(s_far, 20, ff, fa, fp, 4);
-        static const int nf[] = { 3, 9, 19, 53 };
-        static const float na[] = { 2.0f, 1.5f, 1.0f, 2.5f }, np[] = { 1.9f, 3.4f, 0.8f, 2.6f };
-        ridge(s_near, 6, nf, na, np, 4);
-    }
-    else if ( beach )
-    {
-        /* Low islands far off, almost nothing near: the sea is the horizon. */
-        static const int ff[] = { 3, 7, 13, 29 };
-        static const float fa[] = { 5.0f, 3.0f, 1.5f, 0.6f }, fp[] = { 1.1f, 0.2f, 3.3f, 4.4f };
-        ridge(s_far, 1, ff, fa, fp, 4);
-        static const int nf[] = { 5, 11, 23, 47 };
-        static const float na[] = { 1.2f, 0.8f, 0.6f, 0.5f }, np[] = { 0.7f, 2.1f, 1.4f, 3.9f };
-        ridge(s_near, 0, nf, na, np, 4);
+        k = &SKIES[theme];
     }
     else
     {
-        static const int ff[] = { 2, 5, 11, 23 };
-        static const float fa[] = { 6.0f, 4.0f, 2.0f, 1.0f }, fp[] = { 0.3f, 1.7f, 4.1f, 2.2f };
-        ridge(s_far, 13, ff, fa, fp, 4);
-        static const int nf[] = { 3, 7, 17, 41 };
-        static const float na[] = { 2.5f, 1.5f, 1.0f, 1.5f }, np[] = { 2.9f, 0.4f, 5.3f, 1.1f };
-        ridge(s_near, 5, nf, na, np, 4);
+        k = &SKIES[0];
     }
-    if ( beach )
+    const int ff[4] = { k->ff[0], k->ff[1], k->ff[2], k->ff[3] }, nf[4] = { k->nf[0], k->nf[1], k->nf[2], k->nf[3] };
+    ridge(s_far, k->base_far, ff, k->fa, k->fp, 4);
+    ridge(s_near, k->base_near, nf, k->na, k->np, 4);
+    if ( k->mesa )
     {
-        top = 0x1FA0E8;
-        haze = 0xD8F2FA;
-        far_c = 0x5FA8A0;
-        near_c = 0x3E9A5A;
-        tree_c = 0x2C7A40;
-    }
-    else if ( snow )
-    {
-        top = 0x7C9CC8;
-        haze = 0xE8EEF6;
-        far_c = 0xF4F8FC;
-        near_c = 0x2E5A44;
-        tree_c = 0xE8F0F6;
+        /* Mesas: whatever rises past the cliff line stands flat on top of it. */
+        for ( int i = 0; PANO > i; i++ )
+        {
+            if ( s_far[i] > k->mesa )
+            {
+                s_far[i] = (uint8_t)(k->mesa + 6);
+            }
+            else
+            {
+                s_far[i] = (uint8_t)(s_far[i] / 2);
+            }
+        }
     }
     for ( int r = 0; RD_HORIZON > r; r++ )
     {
-        s_sky[r] = RGB565(mix(top, haze, r, RD_HORIZON));
+        s_sky[r] = RGB565(mix(k->top, k->haze, r, RD_HORIZON));
     }
-    s_far_c = RGB565(far_c);
-    s_near_c = RGB565(near_c);
-    s_tree_c = RGB565(tree_c);
-    s_sun = beach;
+    /* What the far ground fades into: the first three keep the haze they shipped with. */
+    static const uint32_t FOG[TK_THEMES] = { HAZE, HAZE, HAZE, 0xEAD6BC, 0xE6A878, 0x1E2448, 0xCDEBFA };
+    if ( (unsigned)theme < TK_THEMES )
+    {
+        s_haze = FOG[theme];
+    }
+    else
+    {
+        s_haze = FOG[0];
+    }
+    s_far_c = RGB565(k->far);
+    s_near_c = RGB565(k->near);
+    s_tree_c = RGB565(k->tree);
+    s_sun = k->sun;
+    s_sun_row = k->sun_row;
+    s_sun_r = k->sun_r;
+    s_sun_rim = RGB565(k->sun_rim);
+    s_sun_core = RGB565(k->sun_core);
+    s_clouds = k->clouds;
+    s_stars = k->stars;
+    s_cloud_c = RGB565(k->cloud);
+    s_cloud_shade = RGB565(k->cloud_shade);
 }
 
 void rd_init(void)
 {
-    s_cloud_c = RGB565(0xFFFFFF);
-    s_cloud_shade = RGB565(0xDCEAF6);
     clouds_build();
     rd_theme(TK_THEME_PARK);
     for ( int c = 1; ITEM_COLOURS > c; c++ )
@@ -177,16 +285,52 @@ void rd_init(void)
 }
 
 static int s_theme;
+static uint16_t s_decor[ITEM_COLOURS];   /* the items' palette as the theme lights its decor */
+
+/** @brief The decor's colours: the woods turn the leaves, the night darkens all but what glows. */
+static void decor_palette(int theme)
+{
+    for ( int c = 1; ITEM_COLOURS > c; c++ )
+    {
+        uint32_t rgb = ITEM_PAL[c];
+        if ( TK_THEME_WOODS == theme )
+        {
+            if ( 0x4CA238 == rgb )
+            {
+                rgb = 0xE07A20;
+            }        /* green -> orange  */
+            else if ( 0x2C7A32 == rgb )
+            {
+                rgb = 0xA8441E;
+            }   /* leaf  -> russet  */
+            else if ( 0x7CC860 == rgb )
+            {
+                rgb = 0xF6B83A;
+            }   /* light -> gold    */
+        }
+        else if ( TK_THEME_NIGHT == theme )
+        {
+            const bool glows = 0xFFFFFF == rgb || 0xFFAC00 == rgb || 0xFFD84A == rgb || 0x028AC2 == rgb;
+            if ( !glows )
+            {
+                rgb = mix(rgb, 0x0A1430, 3, 5);
+            }
+        }
+        s_decor[c] = RGB565(rgb);
+    }
+}
 
 void rd_theme(int theme)
 {
     s_theme = theme;
     sky_theme(theme);
+    pano_build();
+    decor_palette(theme);
     for ( int f = 0; RD_FOG > f; f++ )
     {
         for ( int c = 0; TK_C_COUNT > c; c++ )
         {
-            s_ground[f][c] = RGB565(mix(pal_ground(theme, c), HAZE, f, RD_FOG + 1));
+            s_ground[f][c] = RGB565(mix(pal_ground(theme, c), s_haze, f, RD_FOG + 1));
         }
     }
 }
@@ -200,53 +344,90 @@ void rd_weather(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
     {
         phase = now_phase;
         static const int WET[][2] = { { TK_C_WATER, TK_C_WATER2 }, { TK_C_FOREST, TK_C_FOREST2 } };
-        int n = 1;
+        int n;
         if ( TK_THEME_BEACH == s_theme )
         {
-            n = 2;   /* the beach's sea is its "forest" */
+            n = 2;
         }
+        else
+        {
+            n = 1;
+        }   /* the beach's sea is its "forest" */
         if ( TK_THEME_SNOW != s_theme )
         {
-            for ( int w = 0; n > w; w++ )
+            for ( int w = 0; w < n; w++ )
             {
                 for ( int f = 0; RD_FOG > f; f++ )
                 {
                     const int a = WET[w][phase], b = WET[w][!phase];
-                    s_ground[f][WET[w][0]] = RGB565(mix(pal_ground(s_theme, a), HAZE, f, RD_FOG + 1));
-                    s_ground[f][WET[w][1]] = RGB565(mix(pal_ground(s_theme, b), HAZE, f, RD_FOG + 1));
+                    s_ground[f][WET[w][0]] = RGB565(mix(pal_ground(s_theme, a), s_haze, f, RD_FOG + 1));
+                    s_ground[f][WET[w][1]] = RGB565(mix(pal_ground(s_theme, b), s_haze, f, RD_FOG + 1));
                 }
             }
         }
     }
-    if ( TK_THEME_SNOW != s_theme )
+    const bool snow = TK_THEME_SNOW == s_theme;
+    if ( !snow && (TK_THEME_WOODS != s_theme) )
     {
         return;
     }
-    /* Snow: flakes on a slowly falling, slightly swaying lattice that turns with the eye. */
+    /* Snow: flakes on a slowly falling, slightly swaying lattice that turns
+     * with the eye. The woods: fewer, slower leaves, swaying wider. */
+    static const uint32_t LEAF[3] = { 0xE07800, 0xC9303D, 0xFFC040 };
     const uint16_t flake = RGB565(0xFFFFFF);
     const int turn = (int)lrintf(cam->angle * (float)PANO / (2.0f * (float)M_PI));
-    for ( int i = 0; 70 > i; i++ )
+    int flakes = WEATHER_LEAVES;
+    if ( snow )
+    {
+        flakes = WEATHER_FLAKES;
+    }
+    for ( int i = 0; flakes > i; i++ )
     {
         const uint32_t h = (uint32_t)i * 2654435761u;
-        const int speed = 18 + (int)(h % 23);                     /* px a second */
+        int speed;
+        if ( snow )
+        {
+            speed = 18 + (int)(h % 23);
+        }
+        else
+        {
+            speed = 10 + (int)(h % 12);
+        }   /* px a second */
         const int x0 = (int)((h >> 8) % (RD_W + 40)) - 20;
         const int y = (int)(((h >> 16) % RD_H + now_ms * (uint32_t)speed / 1000u) % RD_H);
-        const int sway = (int)(3.0f * sinf((float)now_ms * 0.002f + (float)i));
+        int sway;
+        if ( snow )
+        {
+            sway = (int)(3.0f * sinf((float)now_ms * 0.002f + (float)i));
+        }
+        else
+        {
+            sway = (int)(7.0f * sinf((float)now_ms * 0.0013f + (float)i));
+        }
         int x = (x0 - turn * (1 + i % 2) + sway) % (RD_W + 40);
         if ( 0 > x )
         {
             x += RD_W + 40;
         }
         x -= 20;
-        if ( RD_W <= (unsigned)x )
+        if ( (unsigned)x >= RD_W )
         {
             continue;
         }
-        fb[y * RD_W + x] = flake;
-        if ( (0 == i % 3) && (RD_W > x + 1) )
+        uint16_t c;
+        if ( snow )
         {
-            fb[y * RD_W + x + 1] = flake;   /* the nearer flakes are bigger */
+            c = flake;
         }
+        else
+        {
+            c = RGB565(LEAF[i % 3]);
+        }
+        fb[y * RD_W + x] = c;
+        if ( (!snow || i % 3 == 0) && (x + 1 < RD_W) )
+        {
+            fb[y * RD_W + x + 1] = c;
+        }   /* the nearer flakes are bigger */
     }
 }
 
@@ -263,13 +444,17 @@ static void clouds_build(void)
     for ( unsigned k = 0; sizeof CLOUDS / sizeof CLOUDS[0] > k; k++ )
     {
         const int w = CLOUDS[k].w, h = w / 4;
-        for ( int dx = 0; w > dx; dx++ )
+        for ( int dx = 0; dx < w; dx++ )
         {
             /* Three bumps on a flat bottom. */
-            int bump = (int)(h * sinf((float)M_PI * dx / w));
-            if ( 1 == (dx * 3 / w) )
+            int bump;
+            if ( (dx * 3 / w) == 1 )
             {
-                bump += 2;
+                bump = (int)(h * sinf((float)M_PI * dx / w)) + 2;
+            }
+            else
+            {
+                bump = (int)(h * sinf((float)M_PI * dx / w)) + 0;
             }
             const int p = (CLOUDS[k].x + dx) % PANO;
             if ( bump > s_cloud_h[p] )
@@ -281,7 +466,133 @@ static void clouds_build(void)
     }
 }
 
-void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
+/** @brief A sky pixel without the clouds (they drift): the hills, the sky's gradient, the sun, the stars, the comet. */
+static uint16_t sky_static(int p, int r)
+{
+    const int far = s_far[p], near = s_near[p];
+    const int up = RD_HORIZON - 1 - r;
+    if ( up < near )
+    {
+        if ( ((p * 7 + up) % 5) == 0 )
+        {
+            return s_tree_c;
+        }
+        else
+        {
+            return s_near_c;
+        }
+    }
+    if ( up < far )
+    {
+        return s_far_c;
+    }
+    uint16_t c = s_sky[r];
+    if ( s_sun )
+    {
+        int sdx = p - SUN_P;
+        if ( PANO / 2 < sdx )
+        {
+            sdx -= PANO;
+        }
+        if ( -PANO / 2 > sdx )
+        {
+            sdx += PANO;
+        }
+        const int sr = s_sun_r;
+        const int d2 = sdx * sdx + (r - s_sun_row) * (r - s_sun_row);
+        if ( (sdx * sdx <= sr * sr) && (sr * sr >= d2) )
+        {
+            if ( (sr - 2) * (sr - 2) >= d2 )
+            {
+                c = s_sun_core;
+            }
+            else
+            {
+                c = s_sun_rim;
+            }
+        }
+    }
+    if ( s_stars )
+    {
+        const uint32_t h = (uint32_t)p * 2654435761u ^ (uint32_t)r * 40503u;
+        if ( (((h >> 7) % 61u) == 0u) && (RD_HORIZON - 14 > r) )
+        {
+            if ( (h >> 3) & 3u )
+            {
+                c = RGB565(0xF0F4FF);
+            }
+            else
+            {
+                c = RGB565(0xFFE8A0);
+            }
+        }
+        /* The comet: a head and a tail that thins down to the left. */
+        int cdx = p - COMET_P;
+        if ( PANO / 2 < cdx )
+        {
+            cdx -= PANO;
+        }
+        if ( -PANO / 2 > cdx )
+        {
+            cdx += PANO;
+        }
+        if ( (-2 <= cdx) && (44 > cdx) )
+        {
+            int row;
+            if ( 0 < cdx )
+            {
+                row = 10 + (cdx / 3);
+            }
+            else
+            {
+                row = 10 + 0;
+            }
+            if ( (1 >= cdx) && (9 <= r) && (12 >= r) )
+            {
+                c = RGB565(0xFFFFFF);
+            }
+            else if ( (1 < cdx) && (r == row || (20 > cdx && row + 1 == r)) )
+            {
+                if ( 16 > cdx )
+                {
+                    c = RGB565(mix(0xBFF4FF, 0x2C3264, cdx, 60));
+                }
+                else
+                {
+                    c = RGB565(mix(0x6AA8E0, 0x2C3264, cdx, 60));
+                }
+            }
+        }
+    }
+    return c;
+}
+
+/* The panorama without its clouds, column by column (PANO x RD_HORIZON), drawn once a theme. */
+static uint16_t *s_pano;
+
+static void pano_build(void)
+{
+    if ( !s_pano )
+    {
+        return;
+    }
+    for ( int p = 0; PANO > p; p++ )
+    {
+        for ( int r = 0; RD_HORIZON > r; r++ )
+        {
+            s_pano[p * RD_HORIZON + r] = sky_static(p, r);
+        }
+    }
+}
+
+void rd_sky_cache(uint16_t *buf)
+{
+    s_pano = buf;
+    pano_build();
+}
+
+/** @brief The sky worked out pixel by pixel: no panorama kept. */
+static void sky_plain(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
 {
     /* A full turn is the whole panorama, so it never jumps; close enough to
      * focal pixels a radian that the hills turn with the ground. */
@@ -291,7 +602,7 @@ void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
         off += PANO;
     }
     const int drift = (int)(now_ms / 400u) % PANO;
-    const uint16_t sun_rim = RGB565(0xFFD84A), sun_core = RGB565(0xFFF4B0);
+    const int sr = s_sun_r;
     for ( int i = 0; RD_W > i; i++ )
     {
         const int p = (off + i) % PANO;
@@ -301,7 +612,12 @@ void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
         {
             cp += PANO;
         }
-        const int cbot = s_cloud_bot[cp], ctop = cbot - s_cloud_h[cp];   /* cloud rows: (ctop, cbot] */
+        int cbot = -1, ctop = -1;   /* cloud rows: (ctop, cbot] */
+        if ( s_clouds )
+        {
+            cbot = s_cloud_bot[cp];
+            ctop = cbot - s_cloud_h[cp];
+        }
         int sdx = PANO;
         if ( s_sun )
         {
@@ -315,16 +631,26 @@ void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
                 sdx += PANO;
             }
         }
-        const bool sun_col = SUN_R * SUN_R >= sdx * sdx;
+        const bool sun_col = sdx * sdx <= sr * sr;
+        /* The comet: a head and a tail that thins down to the left. */
+        int cdx = p - COMET_P;
+        if ( PANO / 2 < cdx )
+        {
+            cdx -= PANO;
+        }
+        if ( -PANO / 2 > cdx )
+        {
+            cdx += PANO;
+        }
+        const bool comet_col = s_stars && -2 <= cdx && 44 > cdx;
         uint16_t *out = fb + i;
         for ( int r = 0; RD_HORIZON > r; r++, out += RD_W )
         {
             const int up = RD_HORIZON - 1 - r;
             uint16_t c;
-            if ( near > up )
+            if ( up < near )
             {
-                /* One near column in five is a tree. */
-                if ( 0 == ((p * 7 + up) % 5) )
+                if ( ((p * 7 + up) % 5) == 0 )
                 {
                     c = s_tree_c;
                 }
@@ -333,14 +659,13 @@ void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
                     c = s_near_c;
                 }
             }
-            else if ( far > up )
+            else if ( up < far )
             {
                 c = s_far_c;
             }
-            else if ( (cbot >= r) && (ctop < r) )
+            else if ( (r <= cbot) && (r > ctop) )
             {
-                /* The cloud's bottom row is its shade. */
-                if ( cbot == r )
+                if ( r == cbot )
                 {
                     c = s_cloud_shade;
                 }
@@ -354,21 +679,122 @@ void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
                 c = s_sky[r];
                 if ( sun_col )
                 {
-                    const int d2 = sdx * sdx + (r - SUN_ROW) * (r - SUN_ROW);
-                    if ( SUN_R * SUN_R >= d2 )
+                    const int d2 = sdx * sdx + (r - s_sun_row) * (r - s_sun_row);
+                    if ( sr * sr >= d2 )
                     {
-                        if ( (SUN_R - 2) * (SUN_R - 2) >= d2 )
+                        if ( (sr - 2) * (sr - 2) >= d2 )
                         {
-                            c = sun_core;
+                            c = s_sun_core;
                         }
                         else
                         {
-                            c = sun_rim;
+                            c = s_sun_rim;
+                        }
+                    }
+                }
+                if ( s_stars )
+                {
+                    const uint32_t h = (uint32_t)p * 2654435761u ^ (uint32_t)r * 40503u;
+                    if ( (((h >> 7) % 61u) == 0u) && (RD_HORIZON - 14 > r) )
+                    {
+                        if ( (h >> 3) & 3u )
+                        {
+                            c = RGB565(0xF0F4FF);
+                        }
+                        else
+                        {
+                            c = RGB565(0xFFE8A0);
+                        }
+                    }
+                    if ( comet_col )
+                    {
+                        int row;
+                        if ( 0 < cdx )
+                        {
+                            row = 10 + (cdx / 3);
+                        }
+                        else
+                        {
+                            row = 10 + 0;
+                        }
+                        if ( (1 >= cdx) && (9 <= r) && (12 >= r) )
+                        {
+                            c = RGB565(0xFFFFFF);
+                        }
+                        else if ( (1 < cdx) && (r == row || (20 > cdx && row + 1 == r)) )
+                        {
+                            if ( 16 > cdx )
+                            {
+                                c = RGB565(mix(0xBFF4FF, 0x2C3264, cdx, 60));
+                            }
+                            else
+                            {
+                                c = RGB565(mix(0x6AA8E0, 0x2C3264, cdx, 60));
+                            }
                         }
                     }
                 }
             }
             *out = c;
+        }
+    }
+}
+
+void rd_sky(uint16_t *fb, const rd_camera_t *cam, uint32_t now_ms)
+{
+    if ( !s_pano )
+    {
+        sky_plain(fb, cam, now_ms);
+        return;
+    }
+    /* A full turn is the whole panorama, so it never jumps; close enough to
+     * focal pixels a radian that the hills turn with the ground. */
+    int off = (int)lrintf(cam->angle * (float)PANO / (2.0f * (float)M_PI)) % PANO;
+    if ( 0 > off )
+    {
+        off += PANO;
+    }
+    const int drift = (int)(now_ms / 400u) % PANO;
+    for ( int i = 0; RD_W > i; i++ )
+    {
+        const int p = (off + i) % PANO;
+        uint16_t *out = fb + i;
+        const uint16_t *src = s_pano + p * RD_HORIZON;
+        for ( int r = 0; RD_HORIZON > r; r++, out += RD_W )
+        {
+            *out = src[r];
+        }
+        if ( !s_clouds )
+        {
+            continue;
+        }
+        /* The clouds drift over the sky, behind the hills: rows (ctop, cbot] above the far ridge. */
+        int cp = p - drift;
+        if ( 0 > cp )
+        {
+            cp += PANO;
+        }
+        const int cbot = s_cloud_bot[cp], ctop = cbot - s_cloud_h[cp];
+        int ridge;
+        if ( s_far[p] > s_near[p] )
+        {
+            ridge = s_far[p];
+        }
+        else
+        {
+            ridge = s_near[p];
+        }
+        const int last = RD_HORIZON - 1 - ridge;   /* the lowest row the hills leave to the sky */
+        for ( int r = at_least_0(ctop + 1); (r <= cbot) && (r <= last); r++ )
+        {
+            if ( r == cbot )
+            {
+                fb[r * RD_W + i] = s_cloud_shade;
+            }
+            else
+            {
+                fb[r * RD_W + i] = s_cloud_c;
+            }
         }
     }
 }
@@ -388,8 +814,7 @@ void rd_ground(uint16_t *fb, const track_t *t, const rd_camera_t *cam)
         int32_t x = (int32_t)((cam->x + fx * z - rx * step * half) * 65536.0f);
         int32_t y = (int32_t)((cam->y + fy * z - ry * step * half) * 65536.0f);
         const int32_t sx = (int32_t)(rx * step * 65536.0f), sy = (int32_t)(ry * step * 65536.0f);
-        /* The farther the row, the hazier its table. */
-        int fog = 0;
+        int fog;
         if ( 520.0f < z )
         {
             fog = 3;
@@ -402,22 +827,23 @@ void rd_ground(uint16_t *fb, const track_t *t, const rd_camera_t *cam)
         {
             fog = 1;
         }
+        else
+        {
+            fog = 0;
+        }
         const uint16_t *pal = s_ground[fog];
         uint16_t *out = fb + row * RD_W;
         for ( int i = 0; RD_W > i; i++ )
         {
             const uint32_t tx = (uint32_t)(x >> 16), ty = (uint32_t)(y >> 16);
-            /* Off the world is forest. */
-            uint8_t c;
-            if ( TK_SIZE > (tx | ty) )
+            if ( (tx | ty) < TK_SIZE )
             {
-                c = tex[(ty << 10) | tx];
+                out[i] = pal[tex[(ty << 10) | tx]];
             }
             else
             {
-                c = TK_C_FOREST;
+                out[i] = pal[TK_C_FOREST];
             }
-            out[i] = pal[c];
             x += sx;
             y += sy;
         }
@@ -477,17 +903,21 @@ static void blob(uint16_t *fb, const rd_camera_t *cam, float wx, float wy, float
     {
         return;
     }
-    int rr = (int)(r * sc / 3.0f + 0.5f);
-    if ( 0 >= rr )
+    int rr;
+    if ( (int)(r * sc / 3.0f + 0.5f) > 0 )
+    {
+        rr = (int)(r * sc / 3.0f + 0.5f);
+    }
+    else
     {
         rr = 1;
     }
     const int cx = (int)sx, cy = (int)(sy - up * sc);
-    for ( int y = cy - rr; cy >= y; y++ )
+    for ( int y = cy - rr; y <= cy; y++ )
     {
         for ( int x = cx - rr / 2; cx + rr / 2 >= x; x++ )
         {
-            if ( (RD_W > (unsigned)x) && (RD_VIEW_H > (unsigned)y) )
+            if ( ((unsigned)x < RD_W) && ((unsigned)y < RD_VIEW_H) )
             {
                 fb[y * RD_W + x] = c;
             }
@@ -515,12 +945,14 @@ void rd_kart_fx(uint16_t *fb, const rd_camera_t *cam, const rd_kart_fx_t *k, int
         {
             const uint32_t h = fx_hash(tick * 7u + (uint32_t)i + (uint32_t)who * 101u);
             const float back = 5.0f + (float)(h % 5), side = ((float)(h >> 4 & 7) - 3.5f);
-            uint16_t dust = RGB565(0xA89470);
             if ( (h >> 12) & 1 )
             {
-                dust = RGB565(0xC8B48C);
+                blob(fb, cam, k->x - fx * back + rx * side, k->y - fy * back + ry * side, (float)(h >> 8 & 3), 1.6f, (RGB565(0xC8B48C)));
             }
-            blob(fb, cam, k->x - fx * back + rx * side, k->y - fy * back + ry * side, (float)(h >> 8 & 3), 1.6f, dust);
+            else
+            {
+                blob(fb, cam, k->x - fx * back + rx * side, k->y - fy * back + ry * side, (float)(h >> 8 & 3), 1.6f, (RGB565(0xA89470)));
+            }
         }
     }
     if ( k->star )
@@ -538,12 +970,14 @@ void rd_kart_fx(uint16_t *fb, const rd_camera_t *cam, const rd_kart_fx_t *k, int
                 gold[SPR_BODY_L + t] = gold[SPR_FUR_L + t] = RGB565(0xFFE070 - 0x181800 * (uint32_t)t);
             }
         }
-        const uint16_t *pal = s_cast[who % RD_CHARACTERS];
         if ( tick & 1 )
         {
-            pal = gold;
+            kart_draw(fb, cam, k->x, k->y, k->angle, k->lift, gold, false);
         }
-        kart_draw(fb, cam, k->x, k->y, k->angle, k->lift, pal, false);
+        else
+        {
+            kart_draw(fb, cam, k->x, k->y, k->angle, k->lift, s_cast[who % RD_CHARACTERS], false);
+        }
     }
     else
     {
@@ -556,13 +990,14 @@ void rd_kart_fx(uint16_t *fb, const rd_camera_t *cam, const rd_kart_fx_t *k, int
         {
             const uint32_t h = fx_hash(tick + (uint32_t)side * 13u);
             const float len = 4.0f + (float)(h % 3);
-            uint16_t flame = RGB565(0xFF6A00);
             if ( h & 1 )
             {
-                flame = RGB565(0xFFD040);
+                blob(fb, cam, k->x - fx * len + rx * 1.0f * side, k->y - fy * len + ry * 1.0f * side, 1.6f + k->lift, 1.8f, (RGB565(0xFFD040)));
             }
-            blob(fb, cam, k->x - fx * len + rx * 1.0f * side, k->y - fy * len + ry * 1.0f * side, 1.6f + k->lift, 1.8f,
-                 flame);
+            else
+            {
+                blob(fb, cam, k->x - fx * len + rx * 1.0f * side, k->y - fy * len + ry * 1.0f * side, 1.6f + k->lift, 1.8f, (RGB565(0xFF6A00)));
+            }
         }
     }
     /* Spun out: three little stars circling over the driver's head. */
@@ -571,19 +1006,20 @@ void rd_kart_fx(uint16_t *fb, const rd_camera_t *cam, const rd_kart_fx_t *k, int
         for ( int i = 0; 3 > i; i++ )
         {
             const float a = (float)now_ms * 0.008f + (float)i * 2.094f;
-            uint16_t star = RGB565(0xFFD84A);
             if ( 1 == i )
             {
-                star = RGB565(0xFFFFFF);
+                blob(fb, cam, k->x + cosf(a) * 3.5f, k->y + sinf(a) * 3.5f, 7.0f + k->lift + 0.6f * sinf(a * 2.0f), 1.3f, (RGB565(0xFFFFFF)));
             }
-            blob(fb, cam, k->x + cosf(a) * 3.5f, k->y + sinf(a) * 3.5f, 7.0f + k->lift + 0.6f * sinf(a * 2.0f), 1.3f,
-                 star);
+            else
+            {
+                blob(fb, cam, k->x + cosf(a) * 3.5f, k->y + sinf(a) * 3.5f, 7.0f + k->lift + 0.6f * sinf(a * 2.0f), 1.3f, (RGB565(0xFFD84A)));
+            }
         }
     }
     /* Sparks at the rear wheels while drifting: white, then the charge's colour. */
     if ( k->drift )
     {
-        uint16_t c = RGB565(0xF0F0F0);
+        uint16_t c;
         if ( 2 == k->charge )
         {
             c = RGB565(0xFF7A10);
@@ -592,12 +1028,16 @@ void rd_kart_fx(uint16_t *fb, const rd_camera_t *cam, const rd_kart_fx_t *k, int
         {
             c = RGB565(0x40A0FF);
         }
+        else
+        {
+            c = RGB565(0xF0F0F0);
+        }
         for ( int side = -1; 1 >= side; side += 2 )
         {
             for ( int i = 0; 4 > i; i++ )
             {
                 const uint32_t h = fx_hash(tick * 3u + (uint32_t)i * 17u + (uint32_t)(side + 1) * 5u);
-                if ( 0 == (h & 3) )
+                if ( (h & 3) == 0 )
                 {
                     continue;
                 }
@@ -620,8 +1060,8 @@ static void kart_draw(uint16_t *fb, const rd_camera_t *cam, float x, float y, fl
     const float k = sc / RD_SPRITE_PER_TEXEL;          /* screen pixels per sprite pixel */
     if ( 0.12f > k )
     {
-        return;                                        /* a dot on the horizon: skip it */
-    }
+        return;
+    }                             /* a dot on the horizon: skip it */
     /* Which view: view i is seen by an eye turned i slices to the kart's left
      * (gen-sprites.mjs), so it is the kart's heading minus the eye's. A kart
      * steering right of the eye shows its nose to the right. */
@@ -637,43 +1077,37 @@ static void kart_draw(uint16_t *fb, const rd_camera_t *cam, float x, float y, fl
     const int x0 = (int)floorf(sx - KART_OX * k), x1 = (int)ceilf(sx + (KART_SW - KART_OX) * k);
     const int y0 = (int)floorf(sy - KART_OY * k - up), y1 = (int)ceilf(sy + (KART_SH - KART_OY) * k);
     const float inv = 1.0f / k;
-    /* The sprite's box, clipped to the frame's left and top. */
-    int px0 = x0, py0 = y0;
-    if ( 0 > x0 )
-    {
-        px0 = 0;
-    }
-    if ( 0 > y0 )
-    {
-        py0 = 0;
-    }
-    for ( int py = py0; (y1 > py) && (RD_VIEW_H > py); py++ )
+    for ( int py = at_least_0(y0); (py < y1) && (RD_VIEW_H > py); py++ )
     {
         const float v_kart = ((float)py + 0.5f - (sy - up)) * inv + KART_OY;
         const float v_ground = ((float)py + 0.5f - sy) * inv + KART_OY;
-        for ( int px = px0; (x1 > px) && (RD_W > px); px++ )
+        for ( int px = at_least_0(x0); (px < x1) && (RD_W > px); px++ )
         {
             const int u = (int)(((float)px + 0.5f - sx) * inv + KART_OX);
-            if ( KART_SW <= (unsigned)u )
+            if ( (unsigned)u >= KART_SW )
             {
                 continue;
             }
             const int vk = (int)v_kart, vg = (int)v_ground;
             if ( ghost && ((px + py) & 1) )
             {
-                continue;   /* a ghost: every other pixel, no shadow */
-            }
+                continue;
+            }   /* a ghost: every other pixel, no shadow */
             uint16_t *dst = &fb[py * RD_W + px];
-            uint8_t c = 0;
-            if ( (KART_SH > (unsigned)vk) && (0.0f <= v_kart) )
+            uint8_t c;
+            if ( ((unsigned)vk < KART_SH) && (0.0f <= v_kart) )
             {
                 c = spr[vk * KART_SW + u];
+            }
+            else
+            {
+                c = 0;
             }
             if ( c && (SPR_SHADOW != c) )
             {
                 *dst = pal[c];
             }
-            else if ( !ghost && (KART_SH > (unsigned)vg) && (0.0f <= v_ground) && (SPR_SHADOW == spr[vg * KART_SW + u]) )
+            else if ( !ghost && ((unsigned)vg < KART_SH) && (0.0f <= v_ground) && (SPR_SHADOW == spr[vg * KART_SW + u]) )
             {
                 *dst = darken(*dst);
             }
@@ -681,14 +1115,14 @@ static void kart_draw(uint16_t *fb, const rd_camera_t *cam, float x, float y, fl
     }
 }
 
-void rd_billboard(uint16_t *fb, const rd_camera_t *cam, float x, float y, float lift, rd_item_sprite_t what, float wide)
+static void billboard(uint16_t *fb, const rd_camera_t *cam, float x, float y, float lift, const item_sprite_t *sp,
+                      float wide, const uint16_t *pal)
 {
     float sx, sy, sc;
-    if ( (RD_ITEM_SPRITES <= what) || !rd_project(cam, x, y, &sx, &sy, &sc) )
+    if ( !rd_project(cam, x, y, &sx, &sy, &sc) )
     {
         return;
     }
-    const item_sprite_t *sp = ITEM_SPRITES[what];
     const float k = sc * wide / (float)sp->w;          /* screen pixels per sprite pixel */
     if ( 0.15f > k )
     {
@@ -698,24 +1132,14 @@ void rd_billboard(uint16_t *fb, const rd_camera_t *cam, float x, float y, float 
     const int x0 = (int)floorf(left), x1 = (int)ceilf(left + sp->w * k);
     const int y0 = (int)floorf(top), y1 = (int)ceilf(top + sp->h * k);
     const float inv = 1.0f / k;
-    /* The sprite's box, clipped to the frame's left and top. */
-    int px0 = x0, py0 = y0;
-    if ( 0 > x0 )
-    {
-        px0 = 0;
-    }
-    if ( 0 > y0 )
-    {
-        py0 = 0;
-    }
-    for ( int py = py0; (y1 > py) && (RD_VIEW_H > py); py++ )
+    for ( int py = at_least_0(y0); (py < y1) && (RD_VIEW_H > py); py++ )
     {
         const int v = (int)(((float)py + 0.5f - top) * inv);
         if ( (unsigned)v >= sp->h )
         {
             continue;
         }
-        for ( int px = px0; (x1 > px) && (RD_W > px); px++ )
+        for ( int px = at_least_0(x0); (px < x1) && (RD_W > px); px++ )
         {
             const int u = (int)(((float)px + 0.5f - left) * inv);
             if ( (unsigned)u >= sp->w )
@@ -725,21 +1149,60 @@ void rd_billboard(uint16_t *fb, const rd_camera_t *cam, float x, float y, float 
             const uint8_t c = sp->px[v * sp->w + u];
             if ( c )
             {
-                fb[py * RD_W + px] = s_items[c];
+                fb[py * RD_W + px] = pal[c];
             }
         }
     }
 }
 
+void rd_billboard(uint16_t *fb, const rd_camera_t *cam, float x, float y, float lift, rd_item_sprite_t what, float wide)
+{
+    if ( RD_ITEM_SPRITES <= what )
+    {
+        return;
+    }
+    billboard(fb, cam, x, y, lift, ITEM_SPRITES[what], wide, s_items);
+}
+
+void rd_decor(uint16_t *fb, const rd_camera_t *cam, float x, float y, int kind)
+{
+    /* Per theme: what a tree, a bush, a sign and a tyre stack are, and how wide (texels). */
+    static const struct { uint8_t what; uint8_t wide; } DECOR[TK_THEMES][TK_D_KINDS] = {
+        [TK_THEME_PARK]   = { { RD_TREE, 14 }, { RD_BUSH, 9 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+        [TK_THEME_BEACH]  = { { RD_PALM, 14 }, { RD_UMBRELLA, 9 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+        [TK_THEME_SNOW]   = { { RD_PINE, 14 }, { RD_SNOWMAN, 9 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+        [TK_THEME_WOODS]  = { { RD_TREE, 15 }, { RD_BUSH, 9 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+        [TK_THEME_CANYON] = { { RD_CACTUS, 9 }, { RD_ROCK, 11 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+        [TK_THEME_NIGHT]  = { { RD_TREE, 13 }, { RD_LAMP, 5 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+        [TK_THEME_FIELDS] = { { RD_SUNFLOWER, 8 }, { RD_BUSH, 9 }, { RD_SIGN, 16 }, { RD_TYRES, 6 } },
+    };
+    if ( (unsigned)kind >= TK_D_KINDS )
+    {
+        return;
+    }
+    int th;
+    if ( (unsigned)s_theme < TK_THEMES )
+    {
+        th = s_theme;
+    }
+    else
+    {
+        th = 0;
+    }
+    billboard(fb, cam, x, y, 0.0f, ITEM_SPRITES[DECOR[th][kind].what], (float)DECOR[th][kind].wide, s_decor);
+}
+
 void rd_icon_size(rd_item_sprite_t what, int *w, int *h)
 {
-    /* An unknown sprite measures as the item box. */
-    rd_item_sprite_t known = RD_BOX;
+    const item_sprite_t *sp;
     if ( RD_ITEM_SPRITES > what )
     {
-        known = what;
+        sp = ITEM_SPRITES[what];
     }
-    const item_sprite_t *sp = ITEM_SPRITES[known];
+    else
+    {
+        sp = ITEM_SPRITES[RD_BOX];
+    }
     *w = sp->w;
     *h = sp->h;
 }
@@ -757,7 +1220,7 @@ void rd_icon(uint16_t *fb, int x, int y, rd_item_sprite_t what, int scale)
         {
             const int X = x + u, Y = y + v;
             const uint8_t c = sp->px[(v / scale) * sp->w + u / scale];
-            if ( c && (0 <= X) && (0 <= Y) && (RD_W > X) && (RD_H > Y) )
+            if ( c && (X >= 0) && (Y >= 0) && (X < RD_W) && (Y < RD_H) )
             {
                 fb[Y * RD_W + X] = s_items[c];
             }

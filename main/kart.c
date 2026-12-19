@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kart.c
- * @brief kart_step(): the nose turns, the speed follows the throttle and the ground, and the velocity chases the nose at the tyres' grip.
+ * @brief kart_step(): the nose turns, the speed follows the throttle and the
+ *        ground, and the velocity chases the nose at the tyres' grip.
  *
  * The slide is the whole feel: the velocity (vx, vy) is pulled toward the
  * nose's direction at GRIP per second, less while drifting, so a kart that
@@ -27,15 +28,18 @@
 
 static float clampf(float v, float lo, float hi)
 {
-    if ( lo > v )
+    if ( v < lo )
     {
         return lo;
     }
-    if ( hi < v )
+    else if ( v > hi )
     {
         return hi;
     }
-    return v;
+    else
+    {
+        return v;
+    }
 }
 
 /** @brief The share of the top speed a surface allows. */
@@ -53,12 +57,16 @@ static float surface_top(tk_surface_t s)
 static bool solid(const track_t *t, float x, float y)
 {
     const tk_surface_t s = track_surface(t, x, y);
-    return (TK_WALL == s) || (TK_OUT == s);
+    return TK_WALL == s || TK_OUT == s;
 }
 
 void kart_place(kart_t *k, float x, float y, float angle)
 {
-    *k = (kart_t){ .x = x, .y = y, .angle = angle, .surface = TK_ROAD };
+    *k = (kart_t)
+    {
+        .x = x, .y = y, .angle = angle, .surface = TK_ROAD
+    }
+    ;
 }
 
 void kart_boost(kart_t *k, float seconds, float strength)
@@ -68,11 +76,11 @@ void kart_boost(kart_t *k, float seconds, float strength)
     {
         k->boost_k = strength;
     }
-    else if ( k->boost_k < strength )
+    else if ( strength > k->boost_k )
     {
         k->boost_k = strength;
     }
-    if ( k->boost < seconds )
+    if ( seconds > k->boost )
     {
         k->boost = seconds;
     }
@@ -108,18 +116,21 @@ int kart_charge_level(const kart_t *k)
     {
         return 2;
     }
-    if ( KART_DRIFT_BLUE <= k->charge )
+    else if ( KART_DRIFT_BLUE <= k->charge )
     {
         return 1;
     }
-    return 0;
+    else
+    {
+        return 0;
+    }
 }
 
 /** @brief The hop button: its press hops, held while steering it drifts, let go it fires. */
 static uint32_t drift_step(kart_t *k, const kart_input_t *in, float dt)
 {
     uint32_t ev = 0;
-    const bool press = in->hop && (!k->hop_held);
+    const bool press = in->hop && !k->hop_held;
     k->hop_held = in->hop;
     if ( press && (0.0f >= k->spin) )
     {
@@ -128,20 +139,19 @@ static uint32_t drift_step(kart_t *k, const kart_input_t *in, float dt)
     }
     if ( k->drift )
     {
-        if ( (!in->hop) || (DRIFT_MIN > k->speed) || (0.0f < k->spin) )
+        if ( !in->hop || (DRIFT_MIN > k->speed) || (0.0f < k->spin) )
         {
             const int level = kart_charge_level(k);
-            if ( (false == in->hop) && (0 != level) )
+            if ( (false == in->hop) && level )
             {
-                /* Orange fires a longer, stronger turbo than blue. */
-                float seconds = 0.6f;
-                float strength = 0.7f;
                 if ( 2 == level )
                 {
-                    seconds = 1.1f;
-                    strength = 0.9f;
+                    kart_boost(k, 1.1f, 0.9f);
                 }
-                kart_boost(k, seconds, strength);
+                else
+                {
+                    kart_boost(k, 0.6f, 0.7f);
+                }
                 ev |= KART_EV_MINITURBO;
             }
             k->drift = 0;
@@ -151,14 +161,16 @@ static uint32_t drift_step(kart_t *k, const kart_input_t *in, float dt)
         {
             const int before = kart_charge_level(k);
             /* Steering against the drift charges it more slowly than into it. */
-            float rate = 0.6f;
-            if ( 0.0f < k->steer * k->drift )
+            if ( k->steer * k->drift > 0.0f )
             {
-                rate = 1.0f;
+                k->charge += dt * 1.0f;
             }
-            k->charge += dt * rate;
+            else
+            {
+                k->charge += dt * 0.6f;
+            }
             const int after = kart_charge_level(k);
-            if ( before < after )
+            if ( after > before )
             {
                 if ( 2 == after )
                 {
@@ -171,8 +183,8 @@ static uint32_t drift_step(kart_t *k, const kart_input_t *in, float dt)
             }
         }
     }
-    else if ( in->hop && (0.3f < fabsf(in->steer)) && (DRIFT_MIN < k->speed) && (0.0f >= k->spin) &&
-              (press || (0.0f < k->hop)) )
+    else if ( in->hop && (fabsf(in->steer) > 0.3f) && (DRIFT_MIN < k->speed) && (0.0f >= k->spin) &&
+               (press || 0.0f < k->hop) )
     {
         /* A drift starts out of a hop, steering one way. */
         if ( 0.0f < in->steer )
@@ -193,13 +205,14 @@ uint32_t kart_step(kart_t *k, const kart_stats_t *st, const kart_input_t *in, co
 {
     uint32_t ev = 0;
     const bool control = 0.0f >= k->spin;
-    /* A spinning kart's wheel drifts back to centre. */
-    float steer_in = 0.0f;
     if ( control )
     {
-        steer_in = in->steer;
+        k->steer += (clampf(in->steer, -1.0f, 1.0f) - k->steer) * clampf(STEER_RATE * dt, 0.0f, 1.0f);
     }
-    k->steer += (clampf(steer_in, -1.0f, 1.0f) - k->steer) * clampf(STEER_RATE * dt, 0.0f, 1.0f);
+    else
+    {
+        k->steer += (clampf(0.0f, -1.0f, 1.0f) - k->steer) * clampf(STEER_RATE * dt, 0.0f, 1.0f);
+    }
     ev |= drift_step(k, in, dt);
 
     /* The ground under the kart and what it allows. */
@@ -240,30 +253,33 @@ uint32_t kart_step(kart_t *k, const kart_stats_t *st, const kart_input_t *in, co
             k->speed = -st->top * REVERSE;
         }
     }
-    else if ( (!in->gas) && (0.0f >= k->boost) )
+    else if ( !in->gas && (0.0f >= k->boost) )
     {
         /* Coasting: rolling resistance, and the rough slows harder. */
         k->speed -= k->speed * COAST * dt;
-        if ( top < k->speed )
+        if ( k->speed > top )
         {
             k->speed -= (k->speed - top) * DRAG * dt;
         }
-        if ( 1.0f > fabsf(k->speed) )
+        if ( fabsf(k->speed) < 1.0f )
         {
             k->speed = 0.0f;
         }
     }
-    else if ( top > k->speed )
+    else if ( k->speed < top )
     {
-        /* A turbo triples the acceleration. */
-        float a = st->accel;
+        float a;
         if ( 0.0f < k->boost )
         {
             a = st->accel * 3.0f;
         }
+        else
+        {
+            a = st->accel;
+        }
         /* Strong from rest, gentler near the top. */
         k->speed += a * dt * (1.0f - 0.6f * clampf(k->speed / top, 0.0f, 1.0f));
-        if ( top < k->speed )
+        if ( k->speed > top )
         {
             k->speed = top;
         }
@@ -286,13 +302,14 @@ uint32_t kart_step(kart_t *k, const kart_stats_t *st, const kart_input_t *in, co
     {
         turn = k->steer * st->turn;
     }
-    /* Reversing turns the nose the other way. */
-    float dir = 1.0f;
     if ( 0.0f > k->speed )
     {
-        dir = -1.0f;
+        k->angle += turn * grip_speed * dt * -1.0f;
     }
-    k->angle += turn * grip_speed * dt * dir;
+    else
+    {
+        k->angle += turn * grip_speed * dt * 1.0f;
+    }
     if ( 0.0f < k->spin )
     {
         k->angle += 12.0f * dt;
@@ -308,25 +325,29 @@ uint32_t kart_step(kart_t *k, const kart_stats_t *st, const kart_input_t *in, co
 
     /* The velocity chases the nose. */
     const float nx = cosf(k->angle) * k->speed, ny = sinf(k->angle) * k->speed;
-    const bool ice = (TK_ICE == k->surface) && (0.0f >= k->hop) && (0.0f >= k->star);
-    float grip = GRIP;
+    const bool ice = TK_ICE == k->surface && 0.0f >= k->hop && 0.0f >= k->star;
+    float g;
     if ( ice )
     {
-        grip = ICE_GRIP;
+        g = clampf(ICE_GRIP * dt, 0.0f, 1.0f);
     }
-    else if ( k->drift )
+    else
     {
-        grip = DRIFT_GRIP;
+        if ( k->drift )
+        {
+            g = clampf(DRIFT_GRIP * dt, 0.0f, 1.0f);
+        }
+        else
+        {
+            g = clampf(GRIP * dt, 0.0f, 1.0f);
+        }
     }
-    const float g = clampf(grip * dt, 0.0f, 1.0f);
     k->vx += (nx - k->vx) * g;
     k->vy += (ny - k->vy) * g;
 
     /* Move, one axis at a time against the walls. */
     const float px = k->x + k->vx * dt, py = k->y + k->vy * dt;
-    /* Test the side of the kart that leads on each axis. */
-    float rx = -KART_RADIUS;
-    float ry = -KART_RADIUS;
+    float rx = -KART_RADIUS, ry = -KART_RADIUS;
     if ( 0 <= k->vx )
     {
         rx = KART_RADIUS;

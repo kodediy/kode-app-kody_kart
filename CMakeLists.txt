@@ -37,7 +37,7 @@ endif()
 
 # What the launcher prints under the name on the pill.
 if(NOT DEFINED PROJECT_VER)
-    set(PROJECT_VER "01.00.00")
+    set(PROJECT_VER "1.2.0")
 endif()
 
 

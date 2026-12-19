@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file kart.h
- * @brief One kart's physics: throttle, steering, the drift and its turbo, surfaces and walls.
+ * @brief One kart's physics: throttle, steering, the drift and its turbo,
+ *        surfaces and walls.
  *
  * Pure C: no SDK. A kart steps by a time in seconds with an input (a person's
  * buttons or a rival's brain, the same struct) over a built track. Speeds are
@@ -16,6 +17,7 @@
  */
 #ifndef KART_H_
 #define KART_H_
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -78,42 +80,41 @@ typedef struct {
 
 /**
  * @brief A kart at rest at (x, y) facing @p angle.
- * @param k     The kart to reset.
- * @param x     World x, texels.
- * @param y     World y, texels.
- * @param angle Where the nose points, radians.
+ * @param k The k.
+ * @param x The x.
+ * @param y The y.
+ * @param angle The angle.
  */
 void kart_place(kart_t *k, float x, float y, float angle);
 
 /**
- * @brief Advance @p k by @p dt seconds.
- * @param k  The kart.
- * @param st How it drives.
- * @param in What drives it this step.
- * @param t  The track it drives on.
- * @param dt Seconds of this step.
- * @return KART_EV_* bits.
+ * @brief Advance @p k by @p dt seconds. @return KART_EV_* bits.
+ * @param k The k.
+ * @param st The st.
+ * @param in The in.
+ * @param t The t.
+ * @param dt The dt.
  */
 uint32_t kart_step(kart_t *k, const kart_stats_t *st, const kart_input_t *in, const track_t *t, float dt);
 
 /**
  * @brief Spin out (a peel, an acorn): no control for a moment, a seed or two lost.
- * @param k The kart hit.
+ * @param k The k.
  */
 void kart_hit(kart_t *k);
 
 /**
- * @brief Start a turbo of @p seconds at strength @p strength (1 = a pad).
- * @param k        The kart.
- * @param seconds  How long the turbo lasts.
- * @param strength How strong it is (1 = a pad).
+ * @brief Start a turbo of @p seconds at strength @p k (1 = a pad).
+ * @param k The k.
+ * @param seconds The seconds.
+ * @param strength The strength.
  */
 void kart_boost(kart_t *k, float seconds, float strength);
 
 /**
  * @brief The drift's colour now: 0 none, 1 blue, 2 orange.
- * @param k The kart.
- * @return 0, 1 or 2.
+ * @param k The k.
+ * @return The result.
  */
 int kart_charge_level(const kart_t *k);
 

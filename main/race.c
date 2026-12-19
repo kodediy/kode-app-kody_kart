@@ -17,16 +17,27 @@
 kart_stats_t race_stats(race_cc_t cc)
 {
     static const kart_stats_t CC[] = {
-        { .top = 115.0f, .accel = 95.0f, .turn = 2.3f },
-        { .top = 140.0f, .accel = 110.0f, .turn = 2.3f },
-        { .top = 165.0f, .accel = 125.0f, .turn = 2.4f },
+        {
+            .top = 115.0f, .accel = 95.0f, .turn = 2.3f
+        }
+        ,
+        {
+            .top = 140.0f, .accel = 110.0f, .turn = 2.3f
+        }
+        ,
+        {
+            .top = 165.0f, .accel = 125.0f, .turn = 2.4f
+        }
+        ,
     };
-    race_cc_t pick = RACE_100CC;
     if ( RACE_150CC >= cc )
     {
-        pick = cc;
+        return CC[cc];
     }
-    return CC[pick];
+    else
+    {
+        return CC[RACE_100CC];
+    }
 }
 
 static uint32_t rng_next(uint32_t *s)
@@ -37,6 +48,27 @@ static uint32_t rng_next(uint32_t *s)
     return *s;
 }
 
+/** @brief Racer @p i at grid @p slot (0 the front), on alternate sides. */
+static void grid_place(race_t *r, int i, int slot)
+{
+    const track_t *t = r->t;
+    racer_t *x = &r->r[i];
+    const int behind = GRID_FIRST + GRID_GAP * slot;
+    const tk_line_t *g = track_at(t, -behind);
+    float side;
+    if ( slot & 1 )
+    {
+        side = t->def->half_w / 2.0f;
+    }
+    else
+    {
+        side = -t->def->half_w / 2.0f;
+    }
+    kart_place(&x->k, g->x - g->dy * side, g->y + g->dx * side, atan2f(g->dy, g->dx));
+    x->prog = -behind;
+    x->place = (uint8_t)(slot + 1);
+}
+
 void race_init(race_t *r, const track_t *t, race_cc_t cc, uint32_t seed)
 {
     memset(r, 0, sizeof *r);
@@ -44,7 +76,7 @@ void race_init(race_t *r, const track_t *t, race_cc_t cc, uint32_t seed)
     r->laps = t->def->laps;
     r->cc = (uint8_t)cc;
     r->clock = -RACE_COUNTDOWN;
-    if ( 0u != seed )
+    if ( seed )
     {
         r->rng = seed;
     }
@@ -57,29 +89,97 @@ void race_init(race_t *r, const track_t *t, race_cc_t cc, uint32_t seed)
     {
         racer_t *x = &r->r[i];
         /* The player starts at the back, rivals in front: there is someone to chase. */
-        int slot = i - 1;
         if ( 0 == i )
         {
-            slot = RACE_KARTS - 1;
+            grid_place(r, i, (RACE_KARTS - 1));
         }
-        const int behind = GRID_FIRST + GRID_GAP * slot;
-        const tk_line_t *g = track_at(t, -behind);
-        float side = -t->def->half_w / 2.0f;
-        if ( 0 != (slot & 1) )
+        else
         {
-            side = t->def->half_w / 2.0f;
+            grid_place(r, i, (i - 1));
         }
-        kart_place(&x->k, g->x - g->dy * side, g->y + g->dx * side, atan2f(g->dy, g->dx));
         x->who = (uint8_t)i;
         x->cpu = 0 != i;
-        x->prog = -behind;
-        x->place = (uint8_t)(slot + 1);
         x->best_lap = 0.0f;
         x->rng = rng_next(&r->rng) | 1u;
         /* The same engine as the player on average: a rival is 96 to 104 % of it. */
         x->skill = 0.96f + 0.08f * (float)(rng_next(&r->rng) % 1000) / 1000.0f;
     }
     race_items_init(r);
+}
+
+void race_people(race_t *r, uint8_t people, const kart_input_t *in)
+{
+    /* The rivals in front, in their order; the people behind them, racer 0 last of all. */
+    int slot = 0;
+    for ( int i = 0; i < r->n; i++ )
+    {
+        if ( !(people & (1u << i)) )
+        {
+            grid_place(r, i, slot++);
+        }
+    }
+    for ( int i = r->n - 1; 0 <= i; i-- )
+    {
+        if ( people & (1u << i) )
+        {
+            grid_place(r, i, slot++);
+            r->r[i].cpu = false;
+        }
+    }
+    r->net_in = in;
+}
+
+bool race_people_done(const race_t *r)
+{
+    if ( !r->net_in )
+    {
+        return r->r[0].finished;
+    }
+    for ( int i = 0; i < r->n; i++ )
+    {
+        if ( !r->r[i].cpu && !r->r[i].finished )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+uint32_t race_grid_gas(racer_t *p, bool gas, float clock)
+{
+    if ( !p->cpu && gas )
+    {
+        if ( 0.0f == p->gas_from )
+        {
+            p->gas_from = clock;
+        }
+    }
+    else
+    {
+        p->gas_from = 0.0f;
+    }
+    return 0;
+}
+
+uint32_t race_launch(racer_t *p, race_cc_t cc)
+{
+    if ( 0.0f == p->gas_from )
+    {
+        return 0;
+    }
+    const float before = -p->gas_from;   /* seconds before GO */
+    if ( (ROCKET_FROM >= before) && (ROCKET_TO <= before) )
+    {
+        kart_boost(&p->k, 1.0f, 1.0f);
+        p->k.speed = race_stats(cc).top * 0.6f;
+        return RACE_EV_ROCKET;
+    }
+    if ( ROCKET_EARLY < before )
+    {
+        p->k.spin = 0.7f;
+        return RACE_EV_STALL;
+    }
+    return 0;
 }
 
 void race_time_trial(race_t *r)
@@ -99,31 +199,55 @@ void race_time_trial(race_t *r)
 
 int race_count(const race_t *r)
 {
-    if ( RACE_COUNTING != r->phase ) return 0;
+    if ( RACE_COUNTING != r->phase )
+    {
+        return 0;
+    }
     return (int)ceilf(-r->clock - 1e-3f);   /* steps of 1/60 s sum a hair short */
 }
 
-bool race_wrong_way(const race_t *r) { return WRONG_AFTER <= r->r[0].wrong; }
+bool race_wrong_way(const race_t *r)
+{
+    return WRONG_AFTER <= r->r[0].wrong;
+}
 
-int race_lap_of(const race_t *r, int racer) { return r->r[racer].lap; }
+int race_lap_of(const race_t *r, int racer)
+{
+    return r->r[racer].lap;
+}
 
 /** @brief Read the progress map under the kart and move prog by the change, if it is a drive. */
 static void track_progress(race_t *r, racer_t *x)
 {
     const int L = r->t->length;
     const uint16_t s = track_prog(r->t, x->k.x, x->k.y);
-    if ( TK_NO_PROG == s ) return;
+    if ( TK_NO_PROG == s )
+    {
+        return;
+    }
     int here = x->prog % L;
-    if ( 0 > here ) here += L;
+    if ( 0 > here )
+    {
+        here += L;
+    }
     int d = (int)s - here;
-    if ( L / 2 < d ) d -= L;
-    if ( -L / 2 > d ) d += L;
-    if ( (-RACE_MAX_JUMP < d) && (RACE_MAX_JUMP > d) ) x->prog += d;
+    if ( L / 2 < d )
+    {
+        d -= L;
+    }
+    if ( -L / 2 > d )
+    {
+        d += L;
+    }
+    if ( (-RACE_MAX_JUMP < d) && (RACE_MAX_JUMP > d) )
+    {
+        x->prog += d;
+    }
 
     /* Against the circuit: the nose more than ~110 degrees off its direction, moving. */
     const tk_line_t *l = track_at(r->t, s);
     const float dot = cosf(x->k.angle) * l->dx + sinf(x->k.angle) * l->dy;
-    if ( (-0.35f > dot) && (20.0f < fabsf(x->k.speed)) )
+    if ( (-0.35f > dot) && (fabsf(x->k.speed) > 20.0f) )
     {
         x->wrong = x->wrong + 1.0f / 60.0f;
     }
@@ -137,7 +261,10 @@ static void track_progress(race_t *r, racer_t *x)
 static void nudge(const track_t *t, kart_t *k, float dx, float dy)
 {
     const tk_surface_t s = track_surface(t, k->x + dx, k->y + dy);
-    if ( (TK_WALL == s) || (TK_OUT == s) ) return;
+    if ( (TK_WALL == s) || (TK_OUT == s) )
+    {
+        return;
+    }
     k->x += dx;
     k->y += dy;
 }
@@ -153,11 +280,15 @@ static bool collide(race_t *r)
     bool player = false;
     const float min_d = 2.0f * KART_RADIUS;
     for ( int i = 0; i < r->n; i++ )
+    {
         for ( int j = i + 1; j < r->n; j++ )
         {
             kart_t *a = &r->r[i].k, *b = &r->r[j].k;
             const float dx = b->x - a->x, dy = b->y - a->y, d2 = dx * dx + dy * dy;
-            if ( min_d * min_d <= d2 ) continue;
+            if ( min_d * min_d <= d2 )
+            {
+                continue;
+            }
             const float d = sqrtf(d2) + 1e-3f, nx = dx / d, ny = dy / d;
             const float push = 0.5f * (min_d - d);
             nudge(r->t, a, -nx * push, -ny * push);
@@ -172,10 +303,20 @@ static bool collide(race_t *r)
                 b->vx += nx * dv;
                 b->vy += ny * dv;
             }
-            if ( (0.0f < a->star) && (0.0f >= b->star) ) kart_hit(b);
-            if ( (0.0f < b->star) && (0.0f >= a->star) ) kart_hit(a);
-            if ( 0 == i ) player = true;
+            if ( (0.0f < a->star) && (0.0f >= b->star) )
+            {
+                kart_hit(b);
+            }
+            if ( (0.0f < b->star) && (0.0f >= a->star) )
+            {
+                kart_hit(a);
+            }
+            if ( 0 == i )
+            {
+                player = true;
+            }
         }
+    }
     return player;
 }
 
@@ -188,7 +329,10 @@ static void rank(race_t *r)
         int place = 1;
         for ( int j = 0; j < r->n; j++ )
         {
-            if ( j == i ) continue;
+            if ( j == i )
+            {
+                continue;
+            }
             const racer_t *b = &r->r[j];
             bool ahead;
             if ( a->finished || b->finished )
@@ -200,9 +344,15 @@ static void rank(race_t *r)
             {
                 ahead = b->prog > a->prog || (b->prog == a->prog && j < i);
             }
-            if ( ahead ) place++;
+            if ( ahead )
+            {
+                place++;
+            }
         }
-        if ( a->place != place ) a->place_at = r->clock;
+        if ( a->place != place )
+        {
+            a->place_at = r->clock;
+        }
         a->place = (uint8_t)place;
     }
 }
@@ -216,36 +366,39 @@ uint32_t race_step(race_t *r, const kart_input_t *in, float dt, uint32_t *kart_e
     r->clock += dt;
     if ( RACE_COUNTING == r->phase )
     {
-        if ( race_count(r) != count_before ) ev |= RACE_EV_COUNT;
-        /* The player's gas through the countdown, for the start. */
-        racer_t *p = &r->r[0];
-        if ( !p->cpu && in->gas )
+        if ( race_count(r) != count_before )
         {
-            if ( 0.0f == p->gas_from ) p->gas_from = r->clock;
+            ev |= RACE_EV_COUNT;
+        }
+        /* The player's gas through the countdown, for the start (every person's, in multiplayer). */
+        int people;
+        if ( r->net_in )
+        {
+            people = r->n;
         }
         else
         {
-            p->gas_from = 0.0f;
+            people = 1;
+        }
+        for ( int i = 0; i < people; i++ )
+        {
+            race_grid_gas(&r->r[i], RACE_INPUT(r, in, i)->gas, r->clock);
         }
         if ( 0.0f <= r->clock )
         {
             r->phase = RACE_RUNNING;
             r->clock = 0.0f;
             ev |= RACE_EV_GO;
-            for ( int i = 0; i < r->n; i++ ) r->r[i].lap_t0 = 0.0f;
-            if ( 0.0f != p->gas_from )
+            for ( int i = 0; i < r->n; i++ )
             {
-                const float before = -p->gas_from;   /* seconds before GO */
-                if ( (ROCKET_FROM >= before) && (ROCKET_TO <= before) )
+                r->r[i].lap_t0 = 0.0f;
+            }
+            for ( int i = 0; i < people; i++ )
+            {
+                const uint32_t e = race_launch(&r->r[i], (race_cc_t)r->cc);
+                if ( 0 == i )
                 {
-                    kart_boost(&p->k, 1.0f, 1.0f);
-                    p->k.speed = race_stats((race_cc_t)r->cc).top * 0.6f;
-                    ev |= RACE_EV_ROCKET;
-                }
-                else if ( ROCKET_EARLY < before )
-                {
-                    p->k.spin = 0.7f;
-                    ev |= RACE_EV_STALL;
+                    ev |= e;
                 }
             }
         }
@@ -262,32 +415,45 @@ uint32_t race_step(race_t *r, const kart_input_t *in, float dt, uint32_t *kart_e
         racer_t *x = &r->r[i];
         kart_input_t ci = { 0 };
         kart_stats_t st = base;
-        const kart_input_t *use = in;
+        const kart_input_t *use = RACE_INPUT(r, in, i);
         if ( x->cpu || x->finished )
         {
             /* A finished player is driven home by the same brain. */
             ai_drive(r, i, dt, &ci, &st);
             use = &ci;
         }
-        if ( use->use ) *item_ev |= race_use_item(r, i);
+        if ( use->use )
+        {
+            *item_ev |= race_use_item(r, i);
+        }
         const uint32_t kev = kart_step(&x->k, &st, use, r->t, dt);
-        if ( 0 == i ) *kart_ev |= kev;
+        if ( 0 == i )
+        {
+            *kart_ev |= kev;
+        }
         track_progress(r, x);
 
-        int lap_now = 0;
+        int lap_now;
         if ( 0 <= x->prog )
         {
             lap_now = x->prog / r->t->length + 1;
         }
-        if ( (x->lap < lap_now) && !x->finished )
+        else
+        {
+            lap_now = 0;
+        }
+        if ( (lap_now > x->lap) && !x->finished )
         {
             if ( 1 <= x->lap )
             {
                 x->last_lap = r->clock - x->lap_t0;
-                if ( (0.0f >= x->best_lap) || (x->best_lap > x->last_lap) )
+                if ( (0.0f >= x->best_lap) || (x->last_lap < x->best_lap) )
                 {
                     x->best_lap = x->last_lap;
-                    if ( (0 == i) && (1 <= x->lap) ) ev |= RACE_EV_BEST_LAP;
+                    if ( (0 == i) && (1 <= x->lap) )
+                    {
+                        ev |= RACE_EV_BEST_LAP;
+                    }
                 }
             }
             x->lap = (int16_t)lap_now;
@@ -297,13 +463,16 @@ uint32_t race_step(race_t *r, const kart_input_t *in, float dt, uint32_t *kart_e
                 x->finished = true;
                 x->finish_time = r->clock;
                 r->finishers++;
-                if ( 0 == i ) ev |= RACE_EV_FINISH;
+                if ( 0 == i )
+                {
+                    ev |= RACE_EV_FINISH;
+                }
             }
             else if ( (0 == i) && (1 < x->lap) )
             {
-                if ( r->laps == x->lap )
+                if ( x->lap == r->laps )
                 {
-                    ev |= RACE_EV_FINAL_LAP | RACE_EV_LAP;
+                    ev |= (RACE_EV_FINAL_LAP | RACE_EV_LAP);
                 }
                 else
                 {
@@ -313,10 +482,22 @@ uint32_t race_step(race_t *r, const kart_input_t *in, float dt, uint32_t *kart_e
         }
     }
     *item_ev |= race_items_step(r, dt);
-    if ( collide(r) ) ev |= RACE_EV_BUMP;
+    if ( collide(r) )
+    {
+        ev |= RACE_EV_BUMP;
+    }
     rank(r);
-    if ( r->r[0].place < place_before ) ev |= RACE_EV_OVERTAKE;
-    if ( r->r[0].place > place_before ) ev |= RACE_EV_OVERTAKEN;
-    if ( r->r[0].finished && (RACE_RUNNING == r->phase) ) r->phase = RACE_DONE;
+    if ( r->r[0].place < place_before )
+    {
+        ev |= RACE_EV_OVERTAKE;
+    }
+    if ( r->r[0].place > place_before )
+    {
+        ev |= RACE_EV_OVERTAKEN;
+    }
+    if ( race_people_done(r) && (RACE_RUNNING == r->phase) )
+    {
+        r->phase = RACE_DONE;
+    }
     return ev;
 }

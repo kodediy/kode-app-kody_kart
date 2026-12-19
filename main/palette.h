@@ -8,6 +8,7 @@
  */
 #ifndef PALETTE_H_
 #define PALETTE_H_
+#pragma once
 
 #include <stdint.h>
 
@@ -21,9 +22,9 @@ extern const uint32_t PAL_GROUND[TK_C_COUNT];
 
 /**
  * @brief A ground colour in a circuit's theme: the park is PAL_GROUND, the beach repaints a few.
- * @param theme A tk_theme_t.
- * @param c     A TK_C_* index.
- * @return The colour, RGB888.
+ * @param theme The theme.
+ * @param c The c.
+ * @return The result.
  */
 uint32_t pal_ground(int theme, int c);
 

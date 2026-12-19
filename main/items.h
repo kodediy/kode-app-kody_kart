@@ -12,6 +12,7 @@
  */
 #ifndef ITEMS_H_
 #define ITEMS_H_
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -61,10 +62,10 @@ enum {
 
 /**
  * @brief The item a racer at @p place of @p n gets for a roll @p u in [0, 1).
- * @param place The racer's place, 1 for the leader.
- * @param n How many racers are in the race.
- * @param u A uniform roll in [0, 1).
- * @return The item it gets.
+ * @param place The place.
+ * @param n The n.
+ * @param u The u.
+ * @return The result.
  */
 item_t item_for_place(int place, int n, float u);
 

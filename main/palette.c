@@ -64,5 +64,75 @@ uint32_t pal_ground(int theme, int c)
         default: break;
         }
     }
+    if ( TK_THEME_WOODS == theme )
+    {
+        switch ( c )
+        {
+        case TK_C_GRASS:   return 0x93A83C;   /* autumn grass, going gold */
+        case TK_C_GRASS2:  return 0x84982F;
+        case TK_C_SAND:    return 0xD0782E;   /* a drift of fallen leaves */
+        case TK_C_SAND2:   return 0xA8501E;
+        case TK_C_FOREST:  return 0x4E4A22;   /* the wood's dark floor... */
+        case TK_C_FOREST2: return 0xE08A2A;   /* ...strewn with orange leaves */
+        case TK_C_SHORE:   return 0x5E3E1E;   /* bare earth behind the wall */
+        case TK_C_CURB_R:  return 0xE07800;
+        case TK_C_WATER:   return 0x3A7E9C;
+        case TK_C_WATER2:  return 0x9CC8DA;
+        default: break;
+        }
+    }
+    if ( TK_THEME_CANYON == theme )
+    {
+        switch ( c )
+        {
+        case TK_C_GRASS:   return 0xE4BC80;   /* hard-baked dust on the verge */
+        case TK_C_GRASS2:  return 0xDAB074;
+        case TK_C_SAND:    return 0xC8643A;   /* red sand */
+        case TK_C_SAND2:   return 0xA94E2C;
+        case TK_C_FOREST:  return 0xC8683E;   /* terracotta rock */
+        case TK_C_FOREST2: return 0xA84E2E;
+        case TK_C_SHORE:   return 0xD88A58;
+        case TK_C_ASPHALT: return 0x8E8682;   /* a dusty road */
+        case TK_C_ASPHALT2:return 0x827A76;
+        case TK_C_WATER:   return 0x2C9CB0;   /* an oasis */
+        case TK_C_WATER2:  return 0x86D4DE;
+        default: break;
+        }
+    }
+    if ( TK_THEME_NIGHT == theme )
+    {
+        switch ( c )
+        {
+        case TK_C_ASPHALT: return 0x404254;   /* the road under the lamps */
+        case TK_C_ASPHALT2:return 0x383A4A;
+        case TK_C_LINE:    return 0xE8ECFF;
+        case TK_C_CURB_R:  return 0x18C8F0;   /* neon curbs */
+        case TK_C_CURB_W:  return 0xE8ECFF;
+        case TK_C_GRASS:   return 0x22543A;
+        case TK_C_GRASS2:  return 0x1C4A32;
+        case TK_C_SAND:    return 0x6C6488;   /* moonlit sand */
+        case TK_C_SAND2:   return 0x5A5476;
+        case TK_C_WALL_R:  return 0xC040E8;   /* the wall glows */
+        case TK_C_FOREST:  return 0x10281C;
+        case TK_C_FOREST2: return 0x183424;
+        case TK_C_SHORE:   return 0x122E20;
+        case TK_C_WATER:   return 0x1A3A6C;
+        case TK_C_WATER2:  return 0x6A96D8;   /* the comet on the water */
+        default: break;
+        }
+    }
+    if ( TK_THEME_FIELDS == theme )
+    {
+        switch ( c )
+        {
+        case TK_C_GRASS:   return 0x6CC03C;   /* bright spring grass */
+        case TK_C_GRASS2:  return 0x5EB032;
+        case TK_C_FOREST:  return 0xF2C11C;   /* sunflowers, seen from above */
+        case TK_C_FOREST2: return 0x5C8C2A;
+        case TK_C_SHORE:   return 0x86603A;   /* the farm track behind the wall */
+        case TK_C_CURB_R:  return PAL_YELLOW;
+        default: break;
+        }
+    }
     return PAL_GROUND[c];
 }

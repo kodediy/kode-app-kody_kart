@@ -9,6 +9,7 @@
  */
 #ifndef AI_H_
 #define AI_H_
+#pragma once
 
 #include "kart.h"
 #include "race.h"
@@ -19,11 +20,11 @@ extern "C" {
 
 /**
  * @brief Drive racer @p i for @p dt seconds: fill @p in, and adjust @p st (skill, rubber band).
- * @param r  The race.
- * @param i  The racer to drive (index into the race).
- * @param dt Seconds of this step.
- * @param in Filled with this step's input.
- * @param st Scaled by the rival's skill and the rubber band.
+ * @param r The r.
+ * @param i The i.
+ * @param dt The dt.
+ * @param in The in.
+ * @param st The st.
  */
 void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st);
 

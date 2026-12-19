@@ -1,11 +1,11 @@
-## One pin, and everything below the facade arrives at the same commit without
-## being named: kode_sys, kaos, kqp, khal, kdrv, klog, kbsp, kdefs and the
-## vendored QP/C. The race draws its own frames, so there is no kscreen (no
-## kui, no LVGL).
-##
-## SSH, the form the catalog's rule B1 asks for.
+## One pin: everything below the facade (kaos, kqp, khal, kdrv, klog, kbsp,
+## QP/C) arrives at the same commit. kscreen at the same tag brings kui and LVGL.
 dependencies:
   kodediy/kode:
-    git: git@github.com:kodediy/kode-sdk.git
+    git: https://github.com/kodediy/kode-sdk.git
     path: components/kode
-    version: v0.1.1
+    version: v0.1.6
+  kodediy/kscreen:
+    git: https://github.com/kodediy/kode-sdk.git
+    path: components/kscreen
+    version: v0.1.6

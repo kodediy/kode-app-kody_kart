@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file track.h
- * @brief A circuit: a closed spline and its features, rasterized into a texture and a progress map.
+ * @brief A circuit: a closed spline and its features, rasterized into a
+ *        texture and a progress map.
  *
  * Pure C: no SDK. The caller hands the buffers (PSRAM on the Dot, malloc on
  * the host). A circuit is DATA (tk_def_t): control points of a closed
@@ -15,6 +16,7 @@
  */
 #ifndef TRACK_H_
 #define TRACK_H_
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -62,8 +64,16 @@ typedef struct {
 
 typedef struct { int16_t x, y; } tk_pt_t;
 
-/** @brief A circuit's look: the same surfaces, other colours and other things by the track. */
-typedef enum { TK_THEME_PARK = 0, TK_THEME_BEACH, TK_THEME_SNOW, TK_THEMES } tk_theme_t;
+/**
+ * @brief A circuit's look: the same surfaces, other colours, another sky and
+ *        other things by the track. The woods' sand is a drift of leaves, the
+ *        canyon's is red; the night is lit by lamps under a comet; the fields
+ *        are sunflowers as far as the eye goes.
+ */
+typedef enum {
+    TK_THEME_PARK = 0, TK_THEME_BEACH, TK_THEME_SNOW, TK_THEME_WOODS, TK_THEME_CANYON, TK_THEME_NIGHT, TK_THEME_FIELDS,
+    TK_THEMES
+} tk_theme_t;
 
 /** @brief A circuit, as data. */
 typedef struct {
@@ -108,35 +118,27 @@ typedef struct {
 } track_t;
 
 /**
- * @brief Rasterize @p def into @p t.
- *
- * The buffers must be set (tex, prog, off, line) and are overwritten.
- *
- * @param t   The track to fill, its buffers already allocated.
- * @param def The circuit to build.
+ * @brief Rasterize @p def into @p t. The buffers must be set (tex, prog, off,
+ * line) and are overwritten.
  * @return false when the spline is longer than TK_MAX_LINE.
+ * @param t The t.
+ * @param def The def.
  */
 bool track_build(track_t *t, const tk_def_t *def);
 
 /**
  * @brief What is under (x, y). Outside the world is TK_OUT.
- * @param t A built track.
- * @param x World x, texels.
- * @param y World y, texels.
- * @return The surface at that point.
+ * @param t The t.
+ * @param x The x.
+ * @param y The y.
+ * @return The result.
  */
 tk_surface_t track_surface(const track_t *t, float x, float y);
 
-/**
- * @brief The ground colour index at integer texel (x, y), TK_C_FOREST outside.
- * @param t A built track.
- * @param x Texel x.
- * @param y Texel y.
- * @return A TK_C_* index.
- */
+/** @brief The ground colour index at integer texel (x, y), TK_C_FOREST outside. */
 static inline uint8_t track_texel(const track_t *t, int x, int y)
 {
-    if ( (TK_SIZE <= (unsigned)x) || (TK_SIZE <= (unsigned)y) )
+    if ( ((unsigned)x >= TK_SIZE) || ((unsigned)y >= TK_SIZE) )
     {
         return TK_C_FOREST;
     }
@@ -145,43 +147,68 @@ static inline uint8_t track_texel(const track_t *t, int x, int y)
 
 /**
  * @brief Progress at (x, y), TK_NO_PROG off the stamped band.
- * @param t A built track.
- * @param x World x, texels.
- * @param y World y, texels.
- * @return Texels round the lap, or TK_NO_PROG.
+ * @param t The t.
+ * @param x The x.
+ * @param y The y.
+ * @return The result.
  */
 uint16_t track_prog(const track_t *t, float x, float y);
 
 /**
  * @brief Signed lateral offset at (x, y) (meaningful where prog is).
- * @param t A built track.
- * @param x World x, texels.
- * @param y World y, texels.
- * @return Texels from the centre line; left of travel is negative.
+ * @param t The t.
+ * @param x The x.
+ * @param y The y.
+ * @return The result.
  */
 int track_offset(const track_t *t, float x, float y);
 
 /**
  * @brief The centre-line point @p s texels round the lap (wraps either way).
- * @param t A built track.
- * @param s Texels round the lap, any sign or size.
- * @return The centre-line point.
+ * @param t The t.
+ * @param s The s.
+ * @return The result.
  */
 const tk_line_t *track_at(const track_t *t, int s);
 
 /**
  * @brief The surface a ground colour index stands for.
- * @param c A TK_C_* index.
- * @return The surface a kart feels there.
+ * @param c The c.
+ * @return The result.
  */
 tk_surface_t track_surface_of(uint8_t c);
 
-/** @brief The circuits this app knows. */
+/**
+ * @brief The circuits this app knows. TK_ALL's order is for ever: the records
+ *        and the ghosts are filed by index, so a new circuit goes at the end
+ *        (the cups, copas.h, put them in any order).
+ */
 extern const tk_def_t TK_KODY_CIRCUIT;
 extern const tk_def_t TK_KODY_BEACH;
 extern const tk_def_t TK_KODY_SNOW;
+extern const tk_def_t TK_ACORN;
+extern const tk_def_t TK_SEEDF;
+extern const tk_def_t TK_DUSTY;
+extern const tk_def_t TK_FIREFLY;
+extern const tk_def_t TK_SUNROW;
+extern const tk_def_t TK_CORAL;
+extern const tk_def_t TK_MESA;
+extern const tk_def_t TK_HAZEL;
+extern const tk_def_t TK_LANTERN;
+extern const tk_def_t TK_FROST;
+extern const tk_def_t TK_PIER;
+extern const tk_def_t TK_CHESTNUT;
+extern const tk_def_t TK_COPPER;
+extern const tk_def_t TK_COMET;
+extern const tk_def_t TK_GOLDEN;
+extern const tk_def_t TK_GLACIER;
+extern const tk_def_t TK_RIPTIDE;
+extern const tk_def_t TK_DEVIL;
+extern const tk_def_t TK_OAKEN;
+extern const tk_def_t TK_STAR;
+extern const tk_def_t TK_KODEK;
 
-#define TK_CIRCUITS 3
+#define TK_CIRCUITS 24
 extern const tk_def_t *const TK_ALL[TK_CIRCUITS];
 
 #ifdef __cplusplus

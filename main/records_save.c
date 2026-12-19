@@ -6,6 +6,9 @@
 #include "records.h"
 
 #include "khal_nvs.h"
+#include "track.h"
+
+_Static_assert(REC_CIRCUITS >= TK_CIRCUITS, "a record for every circuit");
 
 #define NS  "kodykart"
 #define KEY "records"
@@ -14,7 +17,7 @@ void records_load(records_t *r)
 {
     static records_t saved;   /* static: bigger than an AO's stack wants */
     size_t len = sizeof saved;
-    if ( KODE_OK == khal_nvs_get_blob(NS, KEY, &saved, &len) )
+    if ( khal_nvs_get_blob(NS, KEY, &saved, &len) == KODE_OK )
     {
         if ( (sizeof saved == len) && (RECORDS_VERSION == saved.version) )
         {
@@ -22,6 +25,12 @@ void records_load(records_t *r)
             return;
         }
         /* An older record: carried over, saved anew at the next race. */
+        const records_v2_t *v2 = (const records_v2_t *)&saved;
+        if ( (sizeof *v2 == len) && (2 == v2->version) )
+        {
+            records_from_v2(r, v2);
+            return;
+        }
         const records_v1_t *v1 = (const records_v1_t *)&saved;
         if ( (sizeof *v1 == len) && (1 == v1->version) )
         {
@@ -34,5 +43,5 @@ void records_load(records_t *r)
 
 bool records_save(const records_t *r)
 {
-    return KODE_OK == khal_nvs_set_blob(NS, KEY, r, sizeof *r);
+    return khal_nvs_set_blob(NS, KEY, r, sizeof *r) == KODE_OK;
 }

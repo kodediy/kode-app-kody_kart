@@ -1,37 +1,54 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file sound.h
- * @brief The race's sounds: one tone at a time, tunes queued note by note.
+ * @brief The race's sound on the Dot: sfx.h's synth fed to the SDK's audio
+ *        stream (kode_audio_stream_*) from a task of its own.
  *
- * kode_sys_audio_tone() refuses while the codec is busy, so a tune is a queue the
- * frame steps through (kodegotchi's way). A new sound replaces the queue only
- * if it matters at least as much as what is playing.
+ * The game never waits on audio: it posts effects and writes the engine's
+ * state (sfx_game.h); the task renders a few tens of milliseconds ahead of the
+ * speaker and does all the blocking. Outside a race the stream closes after a
+ * moment of silence, and a click in the menus opens it again.
  */
 #ifndef SOUND_H_
 #define SOUND_H_
+#pragma once
 
 #include <stdint.h>
+
+#include "race.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/** @brief How much a sound matters: a finish beats a bump. */
-typedef enum { SND_LOW = 0, SND_MID, SND_HIGH } sound_prio_t;
+/**
+ * @brief Once, first thing in app_main, before kode_init(): resets the C5 so its
+ *        boot raises the speaker's amplifier (see sound.c).
+ */
+void sound_amp_on(void);
+
+/** @brief Once, from app_main after kode_init(): the synth and its task. */
+void sound_start(void);
 
 /**
- * @brief Queue @p notes pairs of (hz, ms) - hz 0 is a rest - at @p prio.
- * @param hz_ms The tune: 2 * notes values, hz then ms for each note.
- * @param notes How many notes; more than the queue holds are dropped.
- * @param prio How much it matters; a lower one does not cut in on what plays.
+ * @brief Every frame: this frame's events and the engine (see sfx_game_frame()).
+ * @param screen The screen.
+ * @param r The r.
+ * @param race_ev The race ev.
+ * @param kart_ev The kart ev.
+ * @param item_ev The item ev.
  */
-void sound_play(const uint16_t *hz_ms, int notes, sound_prio_t prio);
+void sound_frame(int screen, const race_t *r, uint32_t race_ev, uint32_t kart_ev, uint32_t item_ev);
+
+/** @brief The sound task's synth time since boot, us (the profiler reads its rate). */
+extern volatile uint32_t g_sound_busy_us;
 
 /**
- * @brief Play the next note when its time has come. Call every frame.
- * @param now_ms The time now, in milliseconds.
+ * @brief A press in the menus (see sfx_game_menu()).
+ * @param action The action.
+ * @param screen_after The screen after.
  */
-void sound_step(uint32_t now_ms);
+void sound_menu(int action, int screen_after);
 
 #ifdef __cplusplus
 }

@@ -61,7 +61,7 @@ static float walk(const tk_def_t *d, float step, tk_line_t *out, int *count)
             catmull(p0, p1, p2, p3, (float)j / SUBSTEPS, &x, &y);
             const float seg = hypotf(x - px, y - py);
             /* Emit a point every `step` of arc along this little chord. */
-            while ( (NULL != out) && (arc + seg >= next) && (k < *count) )
+            while ( out && (arc + seg >= next) && (k < *count) )
             {
                 const float f = (next - arc) / seg;
                 out[k].x = px + (x - px) * f;
@@ -98,15 +98,20 @@ static bool sample_line(track_t *t)
         const tk_line_t *a = &t->line[(i + k - 1) % k], *b = &t->line[(i + 1) % k];
         float dx = b->x - a->x, dy = b->y - a->y;
         const float l = hypotf(dx, dy);
-        /* Two points on top of each other: any unit direction will do. */
         if ( 0 < l )
         {
             t->line[i].dx = dx / l;
-            t->line[i].dy = dy / l;
         }
         else
         {
             t->line[i].dx = 1.0f;
+        }
+        if ( 0 < l )
+        {
+            t->line[i].dy = dy / l;
+        }
+        else
+        {
             t->line[i].dy = 0.0f;
         }
     }
@@ -152,28 +157,33 @@ static void stamp(track_t *t)
             {
                 const float o = 0.5f * (float)o2;
                 const int x = (int)floorf(px + rx * o), y = (int)floorf(py + ry * o);
-                if ( (TK_SIZE <= (unsigned)x) || (TK_SIZE <= (unsigned)y) )
+                if ( ((unsigned)x >= TK_SIZE) || ((unsigned)y >= TK_SIZE) )
                 {
                     continue;
                 }
                 const int idx = y * TK_SIZE + x;
                 const float ex = (float)x + 0.5f - px, ey = (float)y + 0.5f - py;
                 const int d4 = (int)(4.0f * sqrtf(ex * ex + ey * ey));
-                if ( (255 > d4) && (t->tex[idx] > d4) )
+                if ( (255 > d4) && (d4 < t->tex[idx]) )
                 {
                     t->tex[idx] = (uint8_t)d4;
-                    int oi = (int)lrintf(ex * rx + ey * ry);
-                    /* off[] is an int8_t: clamp to its range. */
+                    const int oi = (int)lrintf(ex * rx + ey * ry);
+                    t->prog[idx] = (uint16_t)i;
                     if ( 127 < oi )
                     {
-                        oi = 127;
+                        t->off[idx] = (int8_t)(127);
                     }
-                    else if ( -127 > oi )
+                    else
                     {
-                        oi = -127;
+                        if ( -127 > oi )
+                        {
+                            t->off[idx] = (int8_t)(-127);
+                        }
+                        else
+                        {
+                            t->off[idx] = (int8_t)(oi);
+                        }
                     }
-                    t->prog[idx] = (uint16_t)i;
-                    t->off[idx] = (int8_t)oi;
                 }
             }
         }
@@ -182,96 +192,121 @@ static void stamp(track_t *t)
 
 static bool in_span(const tk_feature_t *f, int s, int o)
 {
-    if ( (f->o0 > o) || (f->o1 < o) )
+    if ( (o < f->o0) || (o > f->o1) )
     {
         return false;
     }
     if ( f->s0 <= f->s1 )
     {
-        return (f->s0 <= s) && (f->s1 > s);
+        return s >= f->s0 && s < f->s1;
     }
-    return (f->s0 <= s) || (f->s1 > s);   /* wraps over the start line */
-}
-
-/** @brief One of two colours: @p rare when @p h's low bits under @p mask are all zero. */
-static uint8_t speckle(uint32_t h, uint32_t mask, uint8_t rare, uint8_t usual)
-{
-    if ( 0 == (h & mask) )
-    {
-        return rare;
-    }
-    return usual;
-}
-
-/** @brief One of two colours, by whether @p bit is set. */
-static uint8_t pick(int bit, uint8_t set, uint8_t clear)
-{
-    if ( bit )
-    {
-        return set;
-    }
-    return clear;
+    return s >= f->s0 || s < f->s1;   /* wraps over the start line */
 }
 
 static uint8_t colour(const track_t *t, int x, int y, int s, int o)
 {
     const tk_def_t *d = t->def;
     const int a = abs(o), hw = d->half_w;
-    const bool curvy = CURVY < fabsf(t->line[s].curv);
+    const bool curvy = fabsf(t->line[s].curv) > CURVY;
     const uint32_t h = hash2(x, y);
 
-    /* A bend's curb sticks out two texels past the road. */
-    int road = hw;
+    int kerb_w = hw;   /* the kerb's outer edge: wider where the road bends */
     if ( curvy )
     {
-        road = hw + 2;
+        kerb_w = hw + 2;
     }
-    if ( road >= a )
+    if ( kerb_w >= a )
     {
         if ( hw - 2 < a )
         {
             if ( curvy )
             {
-                return pick((s / 6) & 1, TK_C_CURB_R, TK_C_CURB_W);
+                if ( (s / 6) & 1 )
+                {
+                    return TK_C_CURB_R;
+                }
+                else
+                {
+                    return TK_C_CURB_W;
+                }
             }
-            return pick(hw - 1 < a, TK_C_LINE, TK_C_ASPHALT);
+            if ( hw - 1 < a )
+            {
+                return TK_C_LINE;
+            }
+            else
+            {
+                return TK_C_ASPHALT;
+            }
         }
         /* The checkered line, three texels a square, six texels deep. */
         if ( 6 > s )
         {
-            return pick(((s / 3) + ((o + 128) / 3)) & 1, TK_C_CHECK_B, TK_C_CHECK_W);
+            if ( ((s / 3) + ((o + 128) / 3)) & 1 )
+            {
+                return TK_C_CHECK_B;
+            }
+            else
+            {
+                return TK_C_CHECK_W;
+            }
         }
         for ( int i = 0; i < d->n_features; i++ )
         {
             const tk_feature_t *f = &d->features[i];
             if ( (TK_F_ICE == f->kind) && in_span(f, s, o) )
             {
-                return speckle(h, 7, TK_C_ICE2, TK_C_ICE);
+                if ( (h & 7) == 0 )
+                {
+                    return TK_C_ICE2;
+                }
+                else
+                {
+                    return TK_C_ICE;
+                }
             }
-            if ( (TK_F_BOOST != f->kind) || (!in_span(f, s, o)) )
+            if ( (TK_F_BOOST != f->kind) || !in_span(f, s, o) )
             {
                 continue;
             }
             const int mid = (f->o0 + f->o1) / 2;
             /* Chevrons pointing the way: a V of stripes. */
-            return pick(4 > (((s - f->s0) + abs(o - mid)) & 7), TK_C_BOOST, TK_C_BOOST2);
+            if ( (((s - f->s0) + abs(o - mid)) & 7) < 4 )
+            {
+                return TK_C_BOOST;
+            }
+            else
+            {
+                return TK_C_BOOST2;
+            }
         }
         /* The grid: a white bracket per starting slot behind the line. */
         const int behind = t->length - s;
-        if ( (10 < behind) && (10 + 16 * 6 > behind) && (0 == (behind - 10) % 16) )
+        if ( (10 < behind) && (10 + 16 * 6 > behind) && ((behind - 10) % 16 == 0) )
         {
             const int slot = (behind - 10) / 16;
-            int so = -hw / 2;
+            int so;
             if ( slot & 1 )
             {
                 so = hw / 2;
             }
-            if ( 5 >= abs(o - so) )
+            else
+            {
+                so = -hw / 2;
+            }
+            if ( abs(o - so) <= 5 )
             {
                 return TK_C_GRID;
             }
         }
-        return speckle(h, 15, TK_C_ASPHALT2, TK_C_ASPHALT);
+        if ( (h & 15) == 0 )
+        {
+            return TK_C_ASPHALT2;
+        }
+        else
+        {
+            return TK_C_ASPHALT;
+        }
     }
     if ( hw + d->verge >= a )
     {
@@ -280,20 +315,48 @@ static uint8_t colour(const track_t *t, int x, int y, int s, int o)
             const tk_feature_t *f = &d->features[i];
             if ( (TK_F_SAND == f->kind) && in_span(f, s, o) )
             {
-                return speckle(h, 7, TK_C_SAND2, TK_C_SAND);
+                if ( (h & 7) == 0 )
+                {
+                    return TK_C_SAND2;
+                }
+                else
+                {
+                    return TK_C_SAND;
+                }
             }
         }
-        return pick((s / 20) & 1, TK_C_GRASS, TK_C_GRASS2);
+        if ( (s / 20) & 1 )
+        {
+            return TK_C_GRASS;
+        }
+        else
+        {
+            return TK_C_GRASS2;
+        }
     }
     if ( hw + d->verge + WALL_W >= a )
     {
-        return pick((s / 5) & 1, TK_C_WALL_R, TK_C_WALL_W);
+        if ( (s / 5) & 1 )
+        {
+            return TK_C_WALL_R;
+        }
+        else
+        {
+            return TK_C_WALL_W;
+        }
     }
     if ( hw + d->verge + WALL_W + SHORE_W - 2 >= a )
     {
         return TK_C_SHORE;
     }
-    return speckle(h, 7, TK_C_FOREST2, TK_C_FOREST);
+    if ( (h & 7) == 0 )
+    {
+        return TK_C_FOREST2;
+    }
+    else
+    {
+        return TK_C_FOREST;
+    }
 }
 
 /** @brief The shortcut: sand stamped through grass and wall alike. */
@@ -312,12 +375,12 @@ static void stamp_cut(track_t *t)
             {
                 for ( int dx = -r; dx <= r; dx++ )
                 {
-                    if ( r * r < dx * dx + dy * dy )
+                    if ( dx * dx + dy * dy > r * r )
                     {
                         continue;
                     }
                     const int x = (int)px + dx, y = (int)py + dy;
-                    if ( (TK_SIZE <= (unsigned)x) || (TK_SIZE <= (unsigned)y) )
+                    if ( ((unsigned)x >= TK_SIZE) || ((unsigned)y >= TK_SIZE) )
                     {
                         continue;
                     }
@@ -327,7 +390,14 @@ static void stamp_cut(track_t *t)
                     {
                         continue;
                     }
-                    *c = speckle(hash2(x, y), 7, TK_C_SAND2, TK_C_SAND);
+                    if ( (hash2(x, y) & 7) == 0 )
+                    {
+                        *c = TK_C_SAND2;
+                    }
+                    else
+                    {
+                        *c = TK_C_SAND;
+                    }
                 }
             }
         }
@@ -338,7 +408,7 @@ static void stamp_cut(track_t *t)
 static void lake(track_t *t)
 {
     const tk_def_t *d = t->def;
-    if ( (!d->lake_r.x) || (!d->lake_r.y) )
+    if ( !d->lake_r.x || !d->lake_r.y )
     {
         return;
     }
@@ -346,28 +416,34 @@ static void lake(track_t *t)
     {
         for ( int x = d->lake.x - d->lake_r.x; d->lake.x + d->lake_r.x >= x; x++ )
         {
-            if ( (TK_SIZE <= (unsigned)x) || (TK_SIZE <= (unsigned)y) )
+            if ( ((unsigned)x >= TK_SIZE) || ((unsigned)y >= TK_SIZE) )
             {
                 continue;
             }
             const float ex = (float)(x - d->lake.x) / d->lake_r.x, ey = (float)(y - d->lake.y) / d->lake_r.y;
             uint8_t *c = &t->tex[y * TK_SIZE + x];
-            if ( (1.0f < ex * ex + ey * ey) || ((TK_C_FOREST != *c) && (TK_C_FOREST2 != *c)) )
+            if ( (ex * ex + ey * ey > 1.0f) || (TK_C_FOREST != *c && TK_C_FOREST2 != *c) )
             {
                 continue;
             }
             /* Ripples: short dashes in rows. */
-            *c = pick((0 == (y % 6)) && (5 > ((x + y * 3) % 14)), TK_C_WATER2, TK_C_WATER);
+            if ( ((y % 6) == 0) && (((x + y * 3) % 14) < 5) )
+            {
+                *c = TK_C_WATER2;
+            }
+            else
+            {
+                *c = TK_C_WATER;
+            }
         }
     }
 }
 
 /**
- * @brief Things by the track: every DECOR_STEP texels of the line, on one side then the other.
- *
- * They stand on the shore strip behind the wall - never on water or by
- * another stretch. Tyre stacks on the outside of the bends, signs along the
- * start straight, trees and bushes elsewhere.
+ * @brief Things by the track: every DECOR_STEP texels of the line, on one
+ *        side then the other, on the shore strip behind the wall - never on
+ *        water or by another stretch. Tyre stacks on the outside of the
+ *        bends, signs along the start straight, trees and bushes elsewhere.
  */
 #define DECOR_STEP 26
 static void decor(track_t *t)
@@ -375,17 +451,16 @@ static void decor(track_t *t)
     const tk_def_t *d = t->def;
     const float base = (float)(d->half_w + d->verge + WALL_W);
     t->n_decor = 0;
-    for ( int s = 0; (s < t->length) && (TK_MAX_DECOR > t->n_decor); s += DECOR_STEP )
+    for ( int s = 0; s < t->length && TK_MAX_DECOR > t->n_decor; s += DECOR_STEP )
     {
         const tk_line_t *l = &t->line[s];
         const uint32_t h = hash2(s, 77);
         for ( int side = -1; 1 >= side; side += 2 )
         {
-            /* Thin out, unevenly. */
-            if ( (0 != (((s / DECOR_STEP) + (0 < side)) % 2)) && (0 != (h & 1)) )
+            if ( ((s / DECOR_STEP) + (0 < side)) % 2 && (h & 1) )
             {
                 continue;
-            }
+            }   /* thin out, unevenly */
             const float out = base + 4.0f + (float)(hash2(s, side) % (SHORE_W - 8));
             const float x = l->x - l->dy * out * side, y = l->y + l->dx * out * side;
             if ( (4 > x) || (4 > y) || (TK_SIZE - 4 <= x) || (TK_SIZE - 4 <= y) )
@@ -398,26 +473,43 @@ static void decor(track_t *t)
                 continue;
             }
             /* Not too near another stretch of road (whose wall may be just there). */
-            if ( (TK_NO_PROG != t->prog[(int)y * TK_SIZE + (int)x]) &&
-                 (base + 4 > abs(t->off[(int)y * TK_SIZE + (int)x])) )
+            if ( (TK_NO_PROG != t->prog[(int)y * TK_SIZE + (int)x]) && (abs(t->off[(int)y * TK_SIZE + (int)x]) < base + 4) )
             {
                 continue;
             }
             uint8_t kind;
-            const bool outside = ((0.012f < l->curv) && (0 > side)) || ((-0.012f > l->curv) && (0 < side));
+            const bool outside = (0.012f < l->curv && 0 > side) || (-0.012f > l->curv && 0 < side);
             if ( outside && (h & 2) )
             {
                 kind = TK_D_TYRES;
             }
             else if ( (420 > s) || (t->length - 160 < s) )
             {
-                kind = pick(0 == (h >> 3) % 3, TK_D_SIGN, TK_D_TREE);
+                if ( (h >> 3) % 3 == 0 )
+                {
+                    kind = TK_D_SIGN;
+                }
+                else
+                {
+                    kind = TK_D_TREE;
+                }
             }
             else
             {
-                kind = pick(0 == (h >> 3) % 4, TK_D_BUSH, TK_D_TREE);
+                if ( (h >> 3) % 4 == 0 )
+                {
+                    kind = TK_D_BUSH;
+                }
+                else
+                {
+                    kind = TK_D_TREE;
+                }
             }
-            t->decor[t->n_decor++] = (tk_decor_t){ (int16_t)x, (int16_t)y, kind };
+            t->decor[t->n_decor++] = (tk_decor_t)
+            {
+                (int16_t)x, (int16_t)y, kind
+            }
+            ;
             if ( TK_MAX_DECOR <= t->n_decor )
             {
                 break;
@@ -446,10 +538,16 @@ bool track_build(track_t *t, const tk_def_t *def)
         {
             const int idx = y * TK_SIZE + x;
             const uint16_t p = t->prog[idx];
-            /* Off the band: forest, everywhere. */
             if ( TK_NO_PROG == p )
             {
-                t->tex[idx] = speckle(hash2(x, y), 7, TK_C_FOREST2, TK_C_FOREST);
+                if ( (hash2(x, y) & 7) == 0 )
+                {
+                    t->tex[idx] = TK_C_FOREST2;
+                }
+                else
+                {
+                    t->tex[idx] = TK_C_FOREST;
+                }
             }
             else
             {
@@ -481,7 +579,7 @@ tk_surface_t track_surface_of(uint8_t c)
 
 tk_surface_t track_surface(const track_t *t, float x, float y)
 {
-    if ( !((0.0f <= x) && (0.0f <= y) && (TK_SIZE > x) && (TK_SIZE > y)) )
+    if ( !(0.0f <= x && 0.0f <= y && TK_SIZE > x && TK_SIZE > y) )
     {
         return TK_OUT;
     }
@@ -490,7 +588,7 @@ tk_surface_t track_surface(const track_t *t, float x, float y)
 
 uint16_t track_prog(const track_t *t, float x, float y)
 {
-    if ( !((0.0f <= x) && (0.0f <= y) && (TK_SIZE > x) && (TK_SIZE > y)) )
+    if ( !(0.0f <= x && 0.0f <= y && TK_SIZE > x && TK_SIZE > y) )
     {
         return TK_NO_PROG;
     }
@@ -499,7 +597,7 @@ uint16_t track_prog(const track_t *t, float x, float y)
 
 int track_offset(const track_t *t, float x, float y)
 {
-    if ( !((0.0f <= x) && (0.0f <= y) && (TK_SIZE > x) && (TK_SIZE > y)) )
+    if ( !(0.0f <= x && 0.0f <= y && TK_SIZE > x && TK_SIZE > y) )
     {
         return 0;
     }

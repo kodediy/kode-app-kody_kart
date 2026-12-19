@@ -348,6 +348,77 @@ IWWWWWIWWWWWI
 IWWWWWWWWWWWI
 .IWWWWWWWWWI.
 ..IIIIIIIII..`,
+  // The canyon's: a cactus, a red rock.
+  cactus: `
+.....II.....
+....INLI....
+....INDI....
+.II.INDI....
+INLIINDI.II.
+INDIINDIINLI
+INDIINDIINDI
+INDDINDDINDI
+.INNNNDIINDI
+..IIINNNNDI.
+....INDDII..
+....INDI....
+....INDI....
+....INDI....
+...IINDII...`,
+  rock: `
+....IIIII.....
+..IITTTTOII...
+.ITTTTTTTOOI..
+ITTWTTTTOOOOI.
+ITTTTTTOOOOOBI
+IOTTTTOOOOOBBI
+IOOOOOOOOBBBBI
+.IIIIIIIIIIII.`,
+  // The night's: a lamp post, lit.
+  lamp: `
+.IIIII.
+IGYYYGI
+IYWWWYI
+IYWWWYI
+IGYYYGI
+.IIIII.
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+..IXI..
+.IIXII.
+IXXXXXI`,
+  // The fields': a sunflower taller than a kart.
+  sunflower: `
+...IIIII...
+..IYYGYYI..
+.IYGYYYGYI.
+IYYIIIIIYYI
+IGIBBBBBIGI
+IYIBSBSBIYI
+IYIBBSBBIYI
+IGIBSBSBIGI
+IYYIIIIIYYI
+.IYGYYYGYI.
+..IYYGYYI..
+...IIIII...
+.....IN....
+..II.IN....
+.ILLIIN....
+.IDLLIN.II.
+..IIDINIIL.
+....IINLDI.
+.....INII..
+.....IN....
+.....IN....
+....IIDI...`,
   // The turbo: a sunflower.
   turbo: `
 .....IYI.....
@@ -378,22 +449,103 @@ function itemSprite(text) {
 }
 const items = Object.fromEntries(Object.entries(ITEMS).map(([k, v]) => [k, itemSprite(v)]));
 
+// ---------------------------------------------------------------- cup icons
+// The four cups' badges on the start screen, 24 x 24, drawn from shapes and then given the game's ink outline
+// (every empty pixel touching a filled one). An acorn, a sunflower, a comet, the Kode trophy.
+const CUP = 24;
+function shapeSprite(paint) {
+  const px = new Uint8Array(CUP * CUP);
+  for (let y = 0; y < CUP; y++) for (let x = 0; x < CUP; x++) px[y * CUP + x] = paint(x + 0.5, y + 0.5) || 0;
+  const out = px.slice();
+  for (let y = 0; y < CUP; y++)
+    for (let x = 0; x < CUP; x++) {
+      if (px[y * CUP + x]) continue;
+      const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+        const u = x + dx, v = y + dy;
+        return u >= 0 && v >= 0 && u < CUP && v < CUP && px[v * CUP + u] && px[v * CUP + u] !== ITEM_KEY.I;
+      });
+      if (n) out[y * CUP + x] = ITEM_KEY.I;
+    }
+  return { w: CUP, h: CUP, px: out };
+}
+const K_ = ITEM_KEY;
+const ell = (x, y, cx, cy, rx, ry) => sq((x - cx) / rx) + sq((y - cy) / ry) <= 1;
+const CUPS = {
+  // Acorn Cup: a hatched cap with its stalk, a round tan nut with a shine.
+  cup_acorn: shapeSprite((x, y) => {
+    if (x > 11 && x < 13.5 && y > 1 && y < 5) return K_.B;
+    if (ell(x, y, 12, 8.5, 10, 4.6) && y < 10.5) {
+      if (y > 9.4) return K_.I;   // the cap's rim
+      return (Math.floor(x) + Math.floor(y)) % 3 === 0 ? K_.S : K_.B;
+    }
+    if (ell(x, y, 12, 13, 8, 9.5) && y >= 10.5) {
+      if (ell(x, y, 8.6, 14, 1.4, 2.6)) return K_.W;
+      if (x > 15.5 && y > 13) return K_.O;
+      return K_.T;
+    }
+    if (x > 11 && x < 13 && y >= 21.5 && y < 23) return K_.B;
+    return 0;
+  }),
+  // Sunflower Cup: gold petals round a brown face with seeds, a stem and a leaf.
+  cup_sunflower: shapeSprite((x, y) => {
+    const cx = 12, cy = 9.5, dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+    if (r < 3.9) return (Math.floor(x) * 3 + Math.floor(y) * 5) % 4 === 0 ? K_.I : K_.B;
+    if (r < 4.6) return K_.S;
+    const petal = 7.6 + 1.4 * Math.cos(10 * a);
+    if (r < petal) return r > petal - 1.6 ? K_.G : K_.Y;
+    if (x > 11 && x < 13 && y > cy + 6 && y < 23.5) return K_.N;
+    if (ell(x, y, 16.5, 18.5, 3.6, 1.7)) return y < 18.5 ? K_.L : K_.N;
+    if (ell(x, y, 7.5, 20.5, 3.2, 1.5)) return y < 20.5 ? K_.L : K_.N;
+    return 0;
+  }),
+  // Comet Cup: a bright head flying up and to the right, its tail fading from gold to orange, two sparkles.
+  cup_comet: shapeSprite((x, y) => {
+    const hx = 16.5, hy = 7.5;
+    const d = Math.hypot(x - hx, y - hy);
+    if (d < 2.4) return K_.W;
+    if (d < 4.6) return K_.G;
+    // The tail: along (-1, 1) from the head, narrowing.
+    const ux = -Math.SQRT1_2, uy = Math.SQRT1_2;
+    const along = (x - hx) * ux + (y - hy) * uy, across = Math.abs((x - hx) * uy - (y - hy) * ux);
+    if (along > 0 && along < 17 && across < 4.4 * (1 - along / 19)) {
+      if (across < 1.4 * (1 - along / 19) + 0.3 && along < 8) return K_.W;
+      return along < 6 ? K_.G : along < 11 ? K_.Y : K_.O;
+    }
+    const star = (sx, sy) => (Math.abs(x - sx) < 0.6 && Math.abs(y - sy) < 2.1) || (Math.abs(y - sy) < 0.6 && Math.abs(x - sx) < 2.1);
+    if (star(5.5, 4.5) || star(20.5, 18.5)) return K_.W;
+    return 0;
+  }),
+  // Kode Cup: a gold trophy with two handles, a blue K badge on its bowl, on a dark base.
+  cup_kode: shapeSprite((x, y) => {
+    const ax = Math.abs(x - 12);
+    // The badge: a blue disc and a white K.
+    if (ell(x, y, 12, 8.5, 4.2, 4.2)) {
+      const u = Math.floor(x) - 10, v = Math.floor(y) - 6;   // a 5 x 5 K in the disc
+      const K5 = ["W..W.", "W.W..", "WW...", "W.W..", "W..W."];
+      if (u >= 0 && u < 5 && v >= 0 && v < 5 && K5[v][u] === "W") return K_.W;
+      return K_.K;
+    }
+    // The bowl: wide at the top, round at the bottom.
+    if (y > 2 && y < 15 && ax < 8 - Math.max(0, y - 9) * 0.9) {
+      if (y < 4) return K_.G;
+      return x > 16 ? K_.S : x < 7 ? K_.G : K_.Y;
+    }
+    // Handles: rings either side.
+    const hr = Math.hypot(ax - 8.5, y - 7);
+    if (hr > 1.6 && hr < 3.2 && ax > 8) return K_.Y;
+    // The stem and the base.
+    if (y >= 15 && y < 18 && ax < 1.6) return K_.S;
+    if (y >= 18 && y < 20 && ax < 4.5) return K_.Y;
+    if (y >= 20 && y < 23 && ax < 6.5) return K_.X;
+    return 0;
+  }),
+};
+Object.assign(items, CUPS);
+
 // ---------------------------------------------------------------- header
-let h = `/* SPDX-License-Identifier: GPL-3.0-or-later */
-/**
- * @file sprites_gen.h
- * @brief The kart and item sprites, palette-indexed.
- *
- * Generated by tools/gen-sprites.mjs - do not edit.
- */
-#ifndef SPRITES_GEN_H_
-#define SPRITES_GEN_H_
-
+let h = `/* Generated by tools/gen-sprites.mjs - do not edit. */
+#pragma once
 #include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /* Palette indices: 0 none, then the fixed colours, then a character's six. */
 enum { SPR_NONE = 0, SPR_INK, SPR_WHITE, SPR_GRAY, SPR_DARK,
@@ -425,13 +577,6 @@ for (const [name, sp] of Object.entries(items)) {
   h += `static const uint8_t SPR_${name.toUpperCase()}_PX[${sp.w * sp.h}] = { ${[...sp.px].join(",")} };\n`;
   h += `static const item_sprite_t SPR_${name.toUpperCase()} = { ${sp.w}, ${sp.h}, SPR_${name.toUpperCase()}_PX };\n`;
 }
-h += `
-#ifdef __cplusplus
-}
-#endif
-
-#endif /* SPRITES_GEN_H_ */
-`;
 fs.writeFileSync(path.join(HERE, "../main/sprites_gen.h"), h);
 
 // ---------------------------------------------------------------- preview
