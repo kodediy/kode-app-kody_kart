@@ -9,17 +9,20 @@
  *
  * Any reset returns to kodeOS (CONFIG_KODEOS_BOOT_ROLE_APP).
  */
-#include "kode_sys.h"
+#include "kode.h"
 
 #include "console.h"
 #include "kart_ao.h"
+#include "sound.h"
 
 /* What the launcher shows on the pill, and which category it files the app under. */
 KODE_APP_MANIFEST("Kody Kart", "games");
 
 void app_main(void)
 {
+    sound_amp_on();    /* the speaker's amplifier, before anything owns the C5 (sound.c) */
     kode_init();
+    sound_start();     /* the race's sound (sound.c) */
     KartAo_ctor();
     KartAo_start();
     console_start();   /* `kode send 'variable name="summary"'` - the race, from the terminal */

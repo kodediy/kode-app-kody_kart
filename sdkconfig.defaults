@@ -11,6 +11,9 @@ CONFIG_KODEOS_BOOT_ROLE_APP=y
 # The console over the cable: kode install, kode ping, screenshot and
 # `kode send 'variable name="best_race"'` keep working while Kody races.
 CONFIG_KODEOS_CONSOLE=y
+# The SDK leaves `screenshot` off in an app since v0.1.6; the store's pictures are
+# taken with it. It holds 402 KB of PSRAM only while a capture is being sent.
+CONFIG_KODEOS_SCREENSHOT=y
 
 # ...and on the magnetic dock's pads too (kode-camera, 2026-10-14): without it a
 # Dot on its charging base leaves the base's USB device unserved.
@@ -20,12 +23,18 @@ CONFIG_TINYUSB_CDC_ENABLED=y
 # A game draws every frame: the renderer's inner loops want -O2.
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# No radio: the race never talks to the network, and the C5 link costs
-# internal RAM and a few milliseconds of every second.
-CONFIG_KODEOS_RADIO=n
+# The radio, for multiplayer only (kd_enlace: a SoftAP on the host, UDP over the
+# C5). Nothing brings the C5 link up until someone opens the multiplayer lobby, so
+# a single-player race costs what it did. KODEOS_WIFI stays off on purpose: with
+# it, AO_Radio adopts the network kodeOS left on the C5 and the P4 falls over.
+CONFIG_KODEOS_RADIO=y
+CONFIG_KODEOS_WIFI=n
+CONFIG_KODEOS_NET=n
+CONFIG_KODEOS_BLE=n
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+# A guest's DHCP skips the ARP probe of the offered address (1-2 s): the host's
+# network is ours and only the host hands addresses out.
+CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y
 
-# Turning AO_Radio off is not enough to keep esp-hosted out (see
-# kode-app-template): a firmware that wants no radio says so out loud, and with
-# no radio there is no BLE host either.
-CONFIG_ESP_HOSTED_ENABLED=n
-CONFIG_BT_ENABLED=n
+# Multiplayer: the packets of five guests can land in the same instant; lwIP's 6 places would drop some.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32

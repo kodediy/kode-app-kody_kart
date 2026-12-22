@@ -13,6 +13,7 @@
  */
 #ifndef RACE_H_
 #define RACE_H_
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -71,7 +72,12 @@ typedef struct {
     uint8_t  n;            /**< racers in this race: RACE_KARTS, or 1 in a time trial */
     uint32_t rng;
     items_t  items;
+    /** Multiplayer only (race_people): every racer's input, read for the people other than racer 0. NULL alone. */
+    const kart_input_t *net_in;
 } race_t;
+
+/** @brief The input racer @p i drives by: @p in for racer 0 (and for everyone alone), its own in multiplayer. */
+#define RACE_INPUT(r, in, i) ((r)->net_in && (i) != 0 ? &(r)->net_in[(i)] : (in))
 
 /** @brief What happened in a step (for the player unless noted). */
 enum {
@@ -89,29 +95,28 @@ enum {
 };
 
 /**
- * @brief The stats of a kart at a difficulty.
- * @param cc The difficulty (race_cc_t).
- * @return The kart's engine, grip and speed figures for that difficulty.
+ * @brief The stats of a kart at @p cc.
+ * @param cc The cc.
+ * @return The result.
  */
 kart_stats_t race_stats(race_cc_t cc);
 
 /**
- * @brief A new race on a track: everyone on the grid, the player last.
- * @param r The race to fill.
- * @param t The built track to race on.
- * @param cc The difficulty.
- * @param seed The seed of the race's random numbers.
+ * @brief A new race on @p t at @p cc: everyone on the grid, the player last.
+ * @param r The r.
+ * @param t The t.
+ * @param cc The cc.
+ * @param seed The seed.
  */
 void race_init(race_t *r, const track_t *t, race_cc_t cc, uint32_t seed);
 
 /**
  * @brief Advance by @p dt seconds: the countdown, every kart, laps and places.
- * @param r The race.
- * @param in The player's input (its `use` fires the item).
- * @param dt Seconds to advance.
- * @param kart_ev Out: OR of the player's KART_EV_*.
- * @param item_ev Out: the ITEM_EV_* bits.
+ * @param in The player's input (its `use` fires the item). @param kart_ev OR of
+ * the player's KART_EV_*. @param item_ev the ITEM_EV_* bits.
  * @return RACE_EV_* bits.
+ * @param r The r.
+ * @param dt The dt.
  */
 uint32_t race_step(race_t *r, const kart_input_t *in, float dt, uint32_t *kart_ev, uint32_t *item_ev);
 
@@ -119,29 +124,74 @@ uint32_t race_step(race_t *r, const kart_input_t *in, float dt, uint32_t *kart_e
 
 /**
  * @brief Lay the circuit's boxes and seeds out. race_init() calls it.
- * @param r The race whose track holds the item spans.
+ * @param r The r.
  */
 void race_items_init(race_t *r);
 
 /**
- * @brief Boxes, seeds, rolls and shots for @p dt.
- * @param r The race.
- * @param dt Seconds to advance.
- * @return ITEM_EV_* bits.
+ * @brief Where the thing that crosses the road at a TK_F_CROSS is: only the race's clock moves it, so every Dot sees it
+ *        in the same place.
+ * @param t The circuit.
+ * @param f The feature's index.
+ * @param clock The race's clock, seconds.
+ * @param x Its place.
+ * @param y Its place.
+ * @return Its offset from the centre line.
+ */
+float race_crosser(const track_t *t, int f, float clock, float *x, float *y);
+
+/**
+ * @brief Boxes, seeds, rolls and shots for @p dt. @return ITEM_EV_* bits.
+ * @param r The r.
+ * @param dt The dt.
  */
 uint32_t race_items_step(race_t *r, float dt);
 
 /**
- * @brief Racer @p i uses what it holds.
- * @param r The race.
- * @param i The racer's index.
- * @return ITEM_EV_USE when it had something.
+ * @brief Racer @p i uses what it holds. @return ITEM_EV_USE when it had something.
+ * @param r The r.
+ * @param i The i.
  */
 uint32_t race_use_item(race_t *r, int i);
 
 /**
+ * @brief Multiplayer: the racers in @p people (a bit per racer, racer 0 included) are people, driven
+ *     by
+ * @p in[i] (racer 0 still by race_step's @p in). They line up behind the rivals. After race_init().
+ * @param r The r.
+ * @param people The people.
+ * @param in The in.
+ */
+void race_people(race_t *r, uint8_t people, const kart_input_t *in);
+
+/**
+ * @brief Whether every person has crossed the line for good (alone: racer 0).
+ * @param r The r.
+ * @return The result.
+ */
+bool race_people_done(const race_t *r);
+
+/**
+ * @brief The countdown's gas for one person: when it went down and stayed. race_step's, for the
+ *     guests' prediction.
+ * @param p The p.
+ * @param gas The gas.
+ * @param clock The clock.
+ * @return The result.
+ */
+uint32_t race_grid_gas(racer_t *p, bool gas, float clock);
+
+/**
+ * @brief GO for one person: a rocket start, a flooded engine or nothing. @return RACE_EV_ROCKET,
+ *     RACE_EV_STALL or 0.
+ * @param p The p.
+ * @param cc The cc.
+ */
+uint32_t race_launch(racer_t *p, race_cc_t cc);
+
+/**
  * @brief Make @p r a time trial: the player alone, no boxes or seeds, three turbos. After race_init().
- * @param r The race to turn into a time trial.
+ * @param r The r.
  */
 void race_time_trial(race_t *r);
 
@@ -153,23 +203,23 @@ void race_time_trial(race_t *r);
 
 /**
  * @brief The countdown's number now (3, 2, 1), or 0 once it is over.
- * @param r The race.
- * @return 3, 2 or 1 while counting; 0 once it is over.
+ * @param r The r.
+ * @return The result.
  */
 int race_count(const race_t *r);
 
 /**
  * @brief Whether the player is driving the wrong way (for long enough to say so).
- * @param r The race.
- * @return true when the player has driven the wrong way long enough.
+ * @param r The r.
+ * @return The result.
  */
 bool race_wrong_way(const race_t *r);
 
 /**
  * @brief Unwrapped progress at the kart's position, for an observer (a minimap).
- * @param r The race.
- * @param racer The racer's index.
- * @return The racer's unwrapped progress in texels.
+ * @param r The r.
+ * @param racer The racer.
+ * @return The result.
  */
 int race_lap_of(const race_t *r, int racer);
 

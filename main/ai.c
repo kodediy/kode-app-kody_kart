@@ -16,17 +16,23 @@
 #include <stdbool.h>
 #include <stdlib.h>
 
+#define DODGE_FROM 100      /* texels before it */
+#define DODGE_WIDE 17.0f    /* and how far from its middle */
+
 static float clampf(float v, float lo, float hi)
 {
-    if ( lo > v )
+    if ( v < lo )
     {
         return lo;
     }
-    if ( hi < v )
+    else if ( v > hi )
     {
         return hi;
     }
-    return v;
+    else
+    {
+        return v;
+    }
 }
 
 static float wrap_pi(float a)
@@ -70,7 +76,7 @@ static bool want_item(const race_t *r, int i)
         {
             bend += fabsf(track_at(t, x->prog + k)->curv);
         }
-        return (0.04f > bend) && (TK_ROAD == x->k.surface);
+        return 0.04f > bend && TK_ROAD == x->k.surface;
     }
     case IT_PEEL:
         for ( int j = 0; j < r->n; j++ )
@@ -91,7 +97,7 @@ static bool want_item(const race_t *r, int i)
             {
                 continue;
             }
-            if ( 12 > abs(track_offset(t, r->r[j].k.x, r->r[j].k.y) - lane) )
+            if ( abs(track_offset(t, r->r[j].k.x, r->r[j].k.y) - lane) < 12 )
             {
                 return true;
             }
@@ -103,12 +109,123 @@ static bool want_item(const race_t *r, int i)
     }
 }
 
+#define AIM_FROM   170      /* texels before a ramp or a plate a rival starts to line up for it... */
+#define AIM_FLIGHT 0.85f    /* seconds of its speed that a jump wants of straight road after it */
+#define AIM_SHARP  0.009f   /* ...unless the road bends this much on the way */
+
+/** @brief Whether the road runs straight enough from @p s for @p n texels. */
+static bool straight(const track_t *t, int32_t s, int32_t n)
+{
+    for ( int32_t k = 0; k <= n; k += 12 )
+    {
+        if ( AIM_SHARP < fabsf(track_at(t, s + k)->curv) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Where across the road a rival would rather be: a ramp or a plate coming up, or the kart in front whose wake
+ *        it can use. Each takes to one or the other by its own dice, so the pack does not queue.
+ * @return true with @p off set.
+ */
+static bool ai_aim(const race_t *r, int i, float *off)
+{
+    const racer_t *x = &r->r[i];
+    const track_t *t = r->t;
+    const int32_t here = track_prog(t, x->k.x, x->k.y);
+    int32_t best = AIM_FROM;
+    for ( int32_t f = 0; f < t->def->n_features; f++ )
+    {
+        const tk_feature_t *ft = &t->def->features[f];
+        if ( (TK_F_RAMP != ft->kind) && (TK_F_BOOST != ft->kind) )
+        {
+            continue;
+        }
+        const int32_t to = (ft->s0 - here + t->length) % t->length;
+        const int32_t taste = (i * 5 + x->lap * 3 + ft->kind) & 3;
+        if ( (to >= best) || (0 == taste) || !straight(t, here, to) )
+        {
+            continue;
+        }
+        if ( (TK_F_RAMP == ft->kind) && !straight(t, ft->s1, (int32_t)(AIM_FLIGHT * x->k.speed)) )
+        {
+            continue;   /* at this speed it would come down in the bend */
+        }
+        best = to;
+        *off = 0.5f * (float)(ft->o0 + ft->o1);
+    }
+    if ( AIM_FROM != best )
+    {
+        return true;
+    }
+    if ( (0.0f < x->k.boost) || (2.0f < x->lane_t) || !straight(t, here, 70) )
+    {
+        return false;   /* passing, or out for its own lane a while */
+    }
+    int32_t near = 70;
+    bool found = false;
+    for ( int32_t j = 0; j < r->n; j++ )
+    {
+        const int32_t gap = r->r[j].prog - x->prog;
+        if ( (j != i) && (12 < gap) && (near > gap) )
+        {
+            near = gap;
+            found = true;
+            *off = (float)track_offset(t, r->r[j].k.x, r->r[j].k.y);
+        }
+    }
+    return found;
+}
+
+/** @brief Something crossing the road just ahead: the side it will have left free. @return false when nothing does. */
+static bool ai_dodge(const race_t *r, int i, float *off)
+{
+    const racer_t *x = &r->r[i];
+    const track_t *t = r->t;
+    for ( int f = 0; f < t->def->n_features; f++ )
+    {
+        const int32_t to = (int32_t)(t->def->features[f].s0 + t->length - (x->prog % t->length + t->length) % t->length) % t->length;
+        if ( (TK_F_CROSS != t->def->features[f].kind) || (DODGE_FROM < to) )
+        {
+            continue;
+        }
+        float cx, cy;
+        const float at = race_crosser(t, f, r->clock + (float)to / fmaxf(40.0f, fabsf(x->k.speed)), &cx, &cy);
+        *off = at + DODGE_WIDE;
+        if ( 0.0f < at )
+        {
+            *off = at - DODGE_WIDE;
+        }
+        return true;
+    }
+    return false;
+}
+
+/** @brief A rival's pirouette: the good ones nearly always, the others now and then; the same on every Dot. */
+static bool ai_trick(const racer_t *x)
+{
+    const uint32_t dice = ((uint32_t)x->lap * 7u + (uint32_t)x->who * 5u + (uint32_t)(x->prog / 400)) % 8u;
+    uint32_t sure = 3u;
+    if ( 1.0f < x->skill )
+    {
+        sure = 7u;
+    }
+    return x->k.air && (0.05f < x->k.air_t) && (0.12f > x->k.air_t) && (dice < sure);
+}
+
 void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st)
 {
     racer_t *x = &r->r[i];
     const track_t *t = r->t;
     const float hw = (float)t->def->half_w;
-    *in = (kart_input_t){ .gas = true };
+    *in = (kart_input_t)
+    {
+        .gas = true
+    }
+    ;
 
     /* A new lane now and then. */
     x->lane_t -= dt;
@@ -129,13 +246,25 @@ void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st)
         bend += track_at(t, s + k)->curv;
     }
     bend /= 5.0f;
-    float side = -1.0f;
+    float inside;
     if ( 0.0f < bend )
     {
-        side = 1.0f;
+        inside = 1.0f * hw * 0.5f * clampf(fabsf(bend) / 0.012f, 0.0f, 1.0f);
     }
-    const float inside = side * hw * 0.5f * clampf(fabsf(bend) / 0.012f, 0.0f, 1.0f);
-    const float off = clampf(inside + x->lane, -hw * 0.75f, hw * 0.75f);
+    else
+    {
+        inside = -1.0f * hw * 0.5f * clampf(fabsf(bend) / 0.012f, 0.0f, 1.0f);
+    }
+    float off = clampf(inside + x->lane, -hw * 0.75f, hw * 0.75f);
+    float aim = 0.0f;
+    if ( (0 != t->def->rules) && ai_aim(r, i, &aim) )
+    {
+        off = clampf(aim, -hw * 0.75f, hw * 0.75f);
+    }
+    if ( ai_dodge(r, i, &aim) )
+    {
+        off = clampf(aim, -hw * 0.8f, hw * 0.8f);
+    }
     const float tx = p->x - p->dy * off, ty = p->y + p->dx * off;
 
     const float want = atan2f(ty - x->k.y, tx - x->k.x);
@@ -145,7 +274,7 @@ void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st)
     /* Brake for a sharp bend further on, harder for a clumsy driver. */
     const tk_line_t *far = track_at(t, x->prog + ahead * 2);
     const float sharp = fabsf(far->curv) + fabsf(p->curv);
-    if ( ((0.7f < fabsf(diff)) && (st->top * 0.55f < speed)) || ((0.045f < sharp) && (st->top * 0.8f < speed)) )
+    if ( (fabsf(diff) > 0.7f && st->top * 0.55f < speed) || (0.045f < sharp && st->top * 0.8f < speed) )
     {
         in->brake = true;
     }
@@ -170,7 +299,15 @@ void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st)
         }
     }
 
-    in->use = (0 != i) && want_item(r, i);
+    /* Alone, racer 0 is Kody (or the demo's leader) and never uses an item; with friends, no person does. */
+    if ( r->net_in )
+    {
+        in->use = x->cpu && want_item(r, i);
+    }
+    else
+    {
+        in->use = (0 != i) && want_item(r, i);
+    }
 
     /* A long bend at speed: hop into a drift toward its inside, hold it while
      * the bend lasts, let go on the way out for the mini-turbo. */
@@ -180,16 +317,16 @@ void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st)
         coming += track_at(t, x->prog + k)->curv;
     }
     coming /= 6.0f;
-    const bool bendy = (0.011f < fabsf(coming)) && (st->top * 0.6f < speed) && (TK_ROAD == x->k.surface);
+    const bool bendy = fabsf(coming) > 0.011f && st->top * 0.6f < speed && TK_ROAD == x->k.surface;
     if ( x->k.drift )
     {
-        in->hop = bendy && ((0.0f < coming) == (0 < x->k.drift));
+        in->hop = bendy && (0.0f < coming) == (0 < x->k.drift);
         if ( in->hop )
         {
             in->steer = clampf(in->steer + 0.3f * (float)x->k.drift, -1.0f, 1.0f);
         }
     }
-    else if ( bendy && (!x->k.hop_held) && (0.98f < x->skill) )
+    else if ( bendy && !x->k.hop_held && (0.98f < x->skill) )
     {
         in->hop = true;   /* only the better drivers bother */
         if ( 0.0f < coming )
@@ -202,11 +339,34 @@ void ai_drive(race_t *r, int i, float dt, kart_input_t *in, kart_stats_t *st)
         }
     }
 
-    /* Skill, and the rubber band to the player (racer 0). */
-    float k = x->skill;
-    if ( 0 != i )
+    if ( x->k.air || (0.0f < x->k.z) )
     {
-        const int gap = r->r[0].prog - x->prog;   /* > 0: the player is ahead */
+        in->hop = ai_trick(x);   /* up the ramp and off it the button is only for the pirouette */
+        in->brake = false;
+    }
+
+    /* Skill, and the rubber band to the player (racer 0; with friends, the person in front). */
+    float k = x->skill;
+    /* Alone, every rival but Kody (racer 0); with friends, every computer kart. */
+    bool banded = (0 != i);
+    if ( r->net_in )
+    {
+        banded = x->cpu;
+    }
+    if ( banded )
+    {
+        int lead = r->r[0].prog;
+        if ( r->net_in )
+        {
+            for ( int j = 0; j < r->n; j++ )
+            {
+                if ( !r->r[j].cpu && (r->r[j].prog > lead) )
+                {
+                    lead = r->r[j].prog;
+                }
+            }
+        }
+        const int gap = lead - x->prog;   /* > 0: the player is ahead */
         /* Gentle (Pablo asked for a fair race): at most 5 % either way. */
         if ( 150 < gap )
         {

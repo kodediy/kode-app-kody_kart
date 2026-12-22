@@ -8,6 +8,7 @@
  */
 #ifndef FONT_H_
 #define FONT_H_
+#pragma once
 
 #include <stdint.h>
 
@@ -20,40 +21,40 @@ extern "C" {
 
 /**
  * @brief Width in pixels of @p text at @p scale (one column of space between letters).
- * @param text  The text.
- * @param scale Pixels per font pixel.
- * @return Its width in pixels.
+ * @param text The text.
+ * @param scale The scale.
+ * @return The result.
  */
 int font_width(const char *text, int scale);
 
 /**
  * @brief Draw @p text with its top-left at (x, y) into a @p fb_w x @p fb_h
- *        RGB565 frame, in @p colour with a one-pixel @p outline (or none when
- *        outline == colour).
- * @param fb      The RGB565 frame.
- * @param fb_w    Its width in pixels.
- * @param fb_h    Its height in pixels.
- * @param x       Left column of the text.
- * @param y       Top row of the text.
- * @param text    The text.
- * @param scale   Pixels per font pixel.
- * @param colour  The letters' colour.
- * @param outline The outline's colour (equal to @p colour for none).
+ * RGB565 frame, in @p colour with a one-pixel @p outline (or none when
+ * outline == colour).
+ * @param fb The fb.
+ * @param fb_w The fb w.
+ * @param fb_h The fb h.
+ * @param x The x.
+ * @param y The y.
+ * @param text The text.
+ * @param scale The scale.
+ * @param colour The colour.
+ * @param outline The outline.
  */
 void font_draw(uint16_t *fb, int fb_w, int fb_h, int x, int y, const char *text, int scale, uint16_t colour,
                uint16_t outline);
 
 /**
- * @brief The same as font_draw(), centred on column @p cx.
- * @param fb      The RGB565 frame.
- * @param fb_w    Its width in pixels.
- * @param fb_h    Its height in pixels.
- * @param cx      The column the text is centred on.
- * @param y       Top row of the text.
- * @param text    The text.
- * @param scale   Pixels per font pixel.
- * @param colour  The letters' colour.
- * @param outline The outline's colour (equal to @p colour for none).
+ * @brief The same, centred on column @p cx.
+ * @param fb The fb.
+ * @param fb_w The fb w.
+ * @param fb_h The fb h.
+ * @param cx The cx.
+ * @param y The y.
+ * @param text The text.
+ * @param scale The scale.
+ * @param colour The colour.
+ * @param outline The outline.
  */
 void font_draw_centred(uint16_t *fb, int fb_w, int fb_h, int cx, int y, const char *text, int scale, uint16_t colour,
                        uint16_t outline);

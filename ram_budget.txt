@@ -1,68 +1,49 @@
-# The budget of internal RAM for this app, read by the SDK's tools/check_ram.sh
-# (catalog rule B8):
+# The budget of internal RAM for this app, read by the SDK's tools/check_ram.sh (catalog rule B8):
 #
-#   <kode-sdk>/tools/check_ram.sh build/kody_kart.elf ram_budget.txt
+#   <kode-sdk>/tools/check_ram.sh build/<name>.elf ram_budget.txt
 #
-# It starts from the SDK's tests/target/ram_budget.txt at the pinned release,
-# without the lines of what this app turns off (the radio, the network, BLE,
-# NFC, the scheduler and LVGL), and adds the app's own large statics at the
-# end, each with its reason.
+# It starts from the SDK's tests/target/ram_budget.txt at the pinned release, without the lines of the
+# Active Objects this app does not run, and adds the app's own large statics at the end, each with its reason.
 #
-# static_max is the SDK's ceiling; an app never raises it.
 static_max 368520
 
-# Every data symbol of 2048 bytes or more in internal RAM, with the source
-# file that defines it and the most it may be. A static this size that is not
-# listed fails the check: a buffer belongs in PSRAM (khal_alloc_psram()), and
-# the ones below are here because something forces them to be internal.
+# Every data symbol of 2048 bytes or more in internal RAM, with the source file that defines it and the most it
+# may be. A static this size that is not listed fails the check: a buffer belongs in PSRAM
+# (khal_alloc_psram()), and the ones below are here because something forces them to be internal.
 #
 # symbol               source file          max bytes
 
-# The stacks of the Active Objects (kqp_config.h's tiers), each in its own
-# AO's file. Internal because an AO may write flash, which takes PSRAM out of
-# reach while the write lasts.
 console_stack          console_ao.c         8192
-appmgr_stack           appmgr_ao.c          8192
 storage_stack          storage_ao.c         6144
+radio_stack            radio_ao.c           6144
 display_stack          display_ao.c         6144
-touch_stack            touch_ao.c           4096
 power_stack            power_ao.c           4096
 log_stack              log_ao.c             4096
 ioexp_stack            ioexp_ao.c           4096
 imu_stack              imu_ao.c             4096
 boot_stack             boot_ao.c            4096
 autotest_stack         autotest_ao.c        4096
-rfid_stack             rfid_ao.c            3072
 ledmgr_stack           led_mgr.c            3072
-ir_stack               ir_ao.c              3072
 haptic_stack           haptic_ao.c          3072
 buttons_stack          buttons_ao.c         3072
 audio_stack            audio_ao.c           3072
-
-# The AO supervisor's stack (CONFIG_KQP_AO_WATCH). Internal because it has to
-# run while a flash write has taken PSRAM out of reach.
 s_watch_stack          khal_system_esp.c    3072
-
-# QP/C's three event pools.
-s_jumbo_pool           kqp.c                16560
+s_jumbo_pool           kqp.c                16432
 s_medium_pool          kqp.c                16128
 s_large_pool           kqp.c                16512
-
-# The console's Active Object. It grows with the verbs, so the line leaves
-# room.
 l_console              console_ao.c         4096
-
-# What the libraries declare. Listed so that a version bump that grows one
-# of them is seen.
 xIsrStack              port.c               4192
 s_retention            sleep_retention.c    2816
 
-# The app's own.
-# The race's Active Object: its task's stack (internal, as a task's stack
-# always is) and the object itself, which its handlers touch while a save to
-# NVS has taken PSRAM out of reach.
+# The app's own, and what its libraries add.
+# The multiplayer link's state (kd_enlace): the UDP socket's receive task and
+# the radio callbacks write it while a flash write may hold PSRAM out of reach.
+# Six Dots since 1.2.1: a link of 4.2 KB per guest, two more than before.
+S                      kd_enlace.c          25816
+# The game's Active Object's stack: internal like every AO's, because the AO
+# writes the records and the ghosts to flash.
 l_stack                kart_ao.c            8192
-l_ao                   kart_ao.c            4096
-# The minimap, 64 x 64 cells: built once per circuit and read for every cell
-# of the HUD every frame. hud.c is pure C (host-tested), with no allocator.
-s_map                  hud.c                4096
+# The game's Active Object: its state machine and the race it steps each frame
+# (karts, items, camera); the frames and the circuit are in PSRAM.
+# 2.3 KB of it are the records, with room for 48 circuits, and 1.7 KB the decor of a lap.
+l_ao                   kart_ao.c            6648
